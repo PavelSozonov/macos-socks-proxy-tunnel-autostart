@@ -18,4 +18,4 @@
 # Installers that run with the owner's privileges, and the env template
 /scripts/ @PavelSozonov
 /Makefile @PavelSozonov
-/.env.template @PavelSozonov
+/env.example @PavelSozonov

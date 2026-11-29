@@ -22,10 +22,10 @@ Requires macOS built-ins (`ssh`, `launchd`, `curl`), an SSH key that logs into y
 **0.** On the server, create a forward-only SSH user — recommended, see
 [docs/server-setup.md](docs/server-setup.md).
 
-**1.** Create `.env` and set `SSH_USER`, `SSH_SERVER` and `SSH_KEY_FILE` in it:
+**1.** Copy the [environment example](env.example) to `.env` and set `SSH_USER`, `SSH_SERVER` and `SSH_KEY_FILE` in it:
 
 ```bash
-cp .env.template .env
+cp env.example .env
 vim .env
 ```
 
