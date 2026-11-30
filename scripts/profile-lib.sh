@@ -1,0 +1,139 @@
+#!/bin/bash
+# Sourced by profile.sh; selected settings are passed to the applied runtime.
+# shellcheck disable=SC2034,SC2154
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+valid_port() {
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
+xml() { printf '%s' "$1" | sed -e 's/\&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+loaded() { launchctl print "$domain/$1" >/dev/null 2>&1; }
+
+read_config() {
+    local line key value
+    [[ -f $1 && -r $1 ]] || fail "Could not read the profile configuration."
+    SSH_USER='' SSH_SERVER='' SSH_KEY_FILE="$HOME/.ssh/id_ed25519"
+    SSH_JUMP='' SSH_JUMP_HOST_KEY_SHA256='' JUMP_KEY_LINE='' GOST_BIN=''
+    SOCKS_PORT='' GOST_HTTP_PORT='' GOST_LOG_LEVEL=warn
+    WATCHDOG_INTERVAL=3 WATCHDOG_INTERVAL_BATTERY=60 WATCHDOG_FAILURES=3 WATCHDOG_TIMEOUT=8
+    WATCHDOG_URL=http://www.google.com/generate_204
+    WATCHDOG_FALLBACK_URL=https://www.cloudflare.com/cdn-cgi/trace
+    LOG_CAP_BYTES=104857600 LOG_CAP_INTERVAL=300 LOG_CAP_KEEP_LINES=2000
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        [[ $line == *=* ]] || fail "Use literal KEY=value lines in the profile."
+        key=${line%%=*}
+        value=${line#*=}
+        case $key in
+            SSH_USER|SSH_SERVER|SSH_KEY_FILE|SSH_JUMP|SSH_JUMP_HOST_KEY_SHA256|SOCKS_PORT|GOST_HTTP_PORT|GOST_LOG_LEVEL|WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
+                printf -v "$key" '%s' "$value" ;;
+            *) fail "Unknown setting in the profile." ;;
+        esac
+    done < "$1"
+    valid_port "$SOCKS_PORT" || fail "Set SOCKS_PORT to a port from 1 to 65535."
+    local item
+    for item in "$WATCHDOG_INTERVAL" "$WATCHDOG_INTERVAL_BATTERY" "$WATCHDOG_FAILURES" "$WATCHDOG_TIMEOUT" "$LOG_CAP_INTERVAL"; do
+        [[ $item =~ ^[1-9][0-9]{0,5}$ ]] || fail "Invalid watchdog or log cap interval."
+    done
+    [[ $LOG_CAP_BYTES =~ ^[1-9][0-9]{0,11}$ && $LOG_CAP_KEEP_LINES =~ ^[0-9]{1,6}$ ]] ||
+        fail "Invalid log cap limits."
+    local url
+    for url in "$WATCHDOG_URL" "$WATCHDOG_FALLBACK_URL"; do
+        [[ $url =~ ^https?://[^[:space:]@]+$ ]] || fail "Set health check URLs to HTTP(S) without credentials."
+    done
+    if [[ $kind == bridge ]]; then
+        valid_port "$GOST_HTTP_PORT" && [[ $GOST_HTTP_PORT != "$SOCKS_PORT" ]] ||
+            fail "Set GOST_HTTP_PORT to a port different from SOCKS_PORT."
+        [[ $GOST_LOG_LEVEL =~ ^(warn|error|fatal)$ ]] || fail "Invalid bridge log level."
+        LISTEN_PORT=$GOST_HTTP_PORT
+        return
+    fi
+    LISTEN_PORT=$SOCKS_PORT
+    [[ $SSH_USER =~ ^[a-z_][a-z0-9_-]*$ && $SSH_SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] ||
+        fail "Set SSH_USER and SSH_SERVER to a valid user and host."
+    SSH_KEY_FILE=${SSH_KEY_FILE/#\~/$HOME}
+    [[ $SSH_KEY_FILE == /* ]] || fail "SSH_KEY_FILE must be an absolute path or start with ~/."
+    if [[ -n $SSH_JUMP || -n $SSH_JUMP_HOST_KEY_SHA256 ]]; then
+        [[ $SSH_JUMP =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ &&
+           $SSH_JUMP_HOST_KEY_SHA256 =~ ^SHA256:[A-Za-z0-9+/]+$ ]] ||
+            fail "Set both SSH_JUMP (user@host) and its SHA256 host key fingerprint."
+    fi
+}
+
+prepare_runtime() {
+    if [[ $kind == bridge ]]; then
+        GOST_BIN=$(bash "$script_dir/check-gost.sh") || exit 1
+        return
+    fi
+    [[ -n $SSH_JUMP ]] || return 0
+    local actual
+    JUMP_KEY_LINE=$(ssh-keyscan -T 5 -t ed25519 "${SSH_JUMP#*@}" 2>/dev/null |
+        awk '$2 == "ssh-ed25519" && !seen++ { print }') || fail "Could not read the jump host key."
+    [[ -n $JUMP_KEY_LINE ]] || fail "Could not read the jump host key."
+    actual=$(printf '%s\n' "$JUMP_KEY_LINE" | ssh-keygen -lf - | awk '{ print $2 }')
+    [[ $actual == "$SSH_JUMP_HOST_KEY_SHA256" ]] || fail "Jump host fingerprint mismatch."
+}
+
+write_runtime() {
+    local variable
+    {
+        printf '#!/bin/bash\nset -eu\n'
+        for variable in kind label domain instance LISTEN_PORT SSH_USER SSH_SERVER SSH_KEY_FILE SSH_JUMP JUMP_KEY_LINE GOST_BIN SOCKS_PORT GOST_LOG_LEVEL WATCHDOG_INTERVAL WATCHDOG_INTERVAL_BATTERY WATCHDOG_FAILURES WATCHDOG_TIMEOUT WATCHDOG_URL WATCHDOG_FALLBACK_URL LOG_CAP_BYTES LOG_CAP_INTERVAL LOG_CAP_KEEP_LINES; do
+            printf '%s=%q\n' "$variable" "${!variable}"
+        done
+        cat "$script_dir/profile-platform.sh" "$script_dir/profile-health.sh" "$script_dir/profile-runtime.sh"
+    } > "$1"
+    chmod 700 "$1"
+}
+
+write_job() {
+    local job="$1" mode="$2" scheduling="$3" arg=""
+    [[ -z $mode ]] || arg="<string>$mode</string>"
+    local logfile
+    logfile=$(xml "$instance/$job.log")
+    cat > "$agents/$job.plist.next" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$job</string>
+<key>ProgramArguments</key><array><string>$(xml "$active")</string>$arg</array>
+<key>RunAtLoad</key><true/>
+$scheduling
+<key>ThrottleInterval</key><integer>5</integer>
+<key>StandardOutPath</key><string>$logfile</string>
+<key>StandardErrorPath</key><string>$logfile</string>
+</dict></plist>
+PLIST
+    mv -f "$agents/$job.plist.next" "$agents/$job.plist"
+}
+
+start_job() {
+    if loaded "$1"; then
+        launchctl kickstart -k "$domain/$1"
+    else
+        launchctl bootstrap "$domain" "$agents/$1.plist"
+    fi
+}
+
+remove_job() {
+    if loaded "$1"; then
+        launchctl bootout "$domain/$1" || return
+    fi
+    rm -f -- "$agents/$1.plist"
+}
+
+# A successful launchctl command only proves the request reached launchd.
+wait_listener() {
+    local port="$1" old_pid="${2:-}" attempt pid
+    for ((attempt=0; attempt<12; attempt++)); do
+        pid=$(job_pid "$label")
+        if [[ $pid != "$old_pid" ]] && owns_port "$pid" "$port"; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}

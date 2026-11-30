@@ -1,0 +1,115 @@
+#!/bin/bash
+# Included in the applied profile. Each watchdog supervises one launchd job.
+# shellcheck disable=SC2154
+
+probe() {
+    local url="$1" proxy
+    if [[ $kind == tunnel ]]; then
+        proxy=(--socks5-hostname "127.0.0.1:$SOCKS_PORT")
+    else
+        proxy=(--proxy "http://127.0.0.1:$LISTEN_PORT")
+    fi
+    curl -q --max-time "$WATCHDOG_TIMEOUT" --noproxy "" "${proxy[@]}" \
+        --fail --silent --output /dev/null -- "$url"
+}
+
+check_profile() {
+    if probe "$WATCHDOG_URL" || probe "$WATCHDOG_FALLBACK_URL"; then
+        printf '%s: end-to-end check passed\n' "$label"
+    else
+        printf '%s: both end-to-end checks failed\n' "$label" >&2
+        return 1
+    fi
+}
+
+health_log() { printf '%s %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$label" "$*"; }
+
+watchdog_step() {
+    local now pid
+    now=$(date +%s)
+    pid=$(job_pid "$label")
+    if ! owns_port "$pid" "$SOCKS_PORT"; then
+        if [[ $state != listener ]]; then
+            health_log "SOCKS listener unavailable; waiting for launchd"
+            state=listener
+        fi
+        if (( first_failure == 0 )); then first_failure=$now; fi
+        failures=0
+        return 0
+    fi
+
+    if [[ -n $last_pid && $pid != "$last_pid" ]]; then
+        failures=0
+        grace_until=$((now + 10))
+    fi
+    last_pid=$pid
+
+    if probe "$WATCHDOG_URL"; then
+        healthy
+        return 0
+    fi
+    if (( first_failure == 0 )); then first_failure=$now; fi
+    if [[ $state != traffic ]]; then health_log "primary SOCKS health check failed"; fi
+    state=traffic
+    failures=$((failures + 1))
+    if (( failures < WATCHDOG_FAILURES || now < cooldown_until || now < grace_until )); then
+        return 0
+    fi
+
+    if probe "$WATCHDOG_FALLBACK_URL"; then
+        health_log "secondary health check passed; kept the SSH connection"
+        healthy
+        return 0
+    fi
+
+    # A user operation may have replaced this process while curl was waiting.
+    # Hold the same lock as the installer while checking again and restarting.
+    local current_pid
+    mkdir "$operation_lock" 2>/dev/null || return 0
+    current_pid=$(job_pid "$label")
+    if [[ $current_pid == "$pid" ]] && owns_port "$current_pid" "$SOCKS_PORT"; then
+        if launchctl kickstart -k "$domain/$label" >/dev/null 2>&1; then
+            health_log "both SOCKS checks failed; requested SSH restart"
+        else
+            health_log "both SOCKS checks failed; launchd rejected restart"
+        fi
+        cooldown_until=$(($(date +%s) + backoff))
+        if (( backoff < 300 )); then
+            backoff=$((backoff * 2))
+            if (( backoff > 300 )); then backoff=300; fi
+        fi
+        failures=0
+    fi
+    rmdir "$operation_lock"
+}
+
+healthy() {
+    if (( first_failure > 0 )); then
+        health_log "SOCKS health restored after $(($(date +%s) - first_failure))s"
+    fi
+    state=healthy
+    first_failure=0
+    failures=0
+    cooldown_until=0
+    grace_until=0
+    backoff=30
+}
+
+run_watchdog() {
+    local cycles="${1:-0}" iteration=0 interval
+    local failures=0 first_failure=0 cooldown_until=0 grace_until=0 backoff=30
+    local last_pid="" state=initial operation_lock="${instance%/*/*}/.lock"
+    while (( cycles == 0 || iteration < cycles )); do
+        watchdog_step
+        iteration=$((iteration + 1))
+        if (( cycles > 0 && iteration >= cycles )); then break; fi
+        interval=$WATCHDOG_INTERVAL
+        # The battery interval applies while healthy or waiting for launchd.
+        # Once a SOCKS failure is observed, confirm it without another minute
+        # of idle waiting.
+        if [[ $state != traffic ]] && pmset -g batt 2>/dev/null | grep -q 'Battery Power'; then
+            interval=$WATCHDOG_INTERVAL_BATTERY
+        fi
+        sleep "$interval"
+    done
+}

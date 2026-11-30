@@ -13,6 +13,36 @@ SERVICES := tunnel-proxy gost-proxy tunnel-watchdog log-cap
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
+ifneq ($(strip $(TUNNEL)$(BRIDGE)),)
+ifneq ($(strip $(TUNNEL)),)
+ifneq ($(strip $(BRIDGE)),)
+$(error Select one of TUNNEL or BRIDGE)
+endif
+PROFILE_KIND := tunnel
+PROFILE_NAME := $(TUNNEL)
+else
+PROFILE_KIND := bridge
+PROFILE_NAME := $(BRIDGE)
+endif
+export PROFILE_KIND PROFILE_NAME CONFIG
+profile = bash scripts/profile.sh $(1) "$$PROFILE_KIND" "$$PROFILE_NAME" "$$CONFIG"
+.PHONY: reconnect
+
+install uninstall:
+	@echo "Use a component-specific install or uninstall target for a named profile." >&2; exit 1
+
+install-tunnel install-http-proxy:
+	@test "$(PROFILE_KIND)" = "$(if $(filter install-tunnel,$@),tunnel,bridge)" || { echo "Target does not match profile kind." >&2; exit 1; }
+	@$(call profile,install)
+
+uninstall-tunnel uninstall-http-proxy:
+	@test "$(PROFILE_KIND)" = "$(if $(filter uninstall-tunnel,$@),tunnel,bridge)" || { echo "Target does not match profile kind." >&2; exit 1; }
+	@$(call profile,uninstall)
+
+install-watchdog uninstall-watchdog install-log-cap uninstall-log-cap status logs restart reconnect check:
+	@$(call profile,$@)
+
+else
 install: check-gost install-tunnel install-http-proxy install-watchdog install-log-cap ## Install everything (tunnel, HTTP proxy, watchdog, log cap)
 
 # Checked before anything is installed, so a missing or crashing gost never
@@ -64,6 +94,8 @@ restart: ## Restart the SSH tunnel now
 
 check: ## Run the health check through the SOCKS proxy once
 	@. ./.env 2>/dev/null; curl --socks5-hostname 127.0.0.1:$${SOCKS_PORT:-8090} -m $${WATCHDOG_TIMEOUT:-8} -fsS -o /dev/null $${WATCHDOG_URL:-http://www.google.com/generate_204} && echo "tunnel OK"
+
+endif
 
 lint: ## Run the same checks as CI (pre-commit: whitespace, file endings, shellcheck)
 	@pre-commit run --all-files
