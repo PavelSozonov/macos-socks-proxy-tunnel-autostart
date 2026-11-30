@@ -20,8 +20,10 @@ run_tunnel() {
 run_jump() {
     local known_hosts
     known_hosts=$(printf '%s' "$instance/jump-known-hosts" | sed 's/[\\"]/\\&/g')
-    exec ssh -q -o ConnectTimeout=10 -i "$SSH_KEY_FILE" -o IdentitiesOnly=yes -o BatchMode=yes \
-        -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=\"${known_hosts//%/%%}\"" \
+    exec ssh -q -F /dev/null -o ConnectTimeout=10 -i "$SSH_KEY_FILE" \
+        -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+        -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no \
+        -o "UserKnownHostsFile=\"${known_hosts//%/%%}\"" \
         -o ConnectionAttempts=1 -W "[$1]:$2" "$SSH_JUMP"
 }
 

@@ -47,6 +47,7 @@ if name == "ssh":
     directive = next(arg for arg in args if arg.startswith("UserKnownHostsFile="))
     paths = shlex.split(directive.split("=", 1)[1])
     (home / "known-hosts-paths.json").write_text(json.dumps(paths))
+    (home / "ssh-options.json").write_text(json.dumps(args))
     sys.exit(0)
 if name == "curl":
     url = args[-1]
@@ -218,6 +219,12 @@ class Profiles(unittest.TestCase):
                        cwd=ROOT, env=self.env, check=True, timeout=5)
         paths = json.loads((self.home / "known-hosts-paths.json").read_text())
         self.assertEqual(paths, [str(Path(job["command"][0]).parent / "jump-known-hosts")])
+        options = json.loads((self.home / "ssh-options.json").read_text())
+        self.assertIn("-F", options)
+        self.assertEqual(options[options.index("-F") + 1], "/dev/null")
+        self.assertIn("GlobalKnownHostsFile=/dev/null", options)
+        self.assertIn("StrictHostKeyChecking=yes", options)
+        self.assertIn("UpdateHostKeys=no", options)
 
     def test_restart_applies_a_changed_log_cap_schedule(self):
         self.install("tunnel", "first")
