@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import sys
 
 home = Path(os.environ["HOME"])
@@ -36,6 +37,17 @@ if name == "lsof":
     for job in owners:
         print(f'p{job["pid"]}\nn127.0.0.1:{port}')
     sys.exit(not owners)
+if name == "ssh-keyscan":
+    print("relay.example.test ssh-ed25519 test-fixture")
+    sys.exit(0)
+if name == "ssh-keygen":
+    print("256 SHA256:fixture test-fixture (ED25519)")
+    sys.exit(0)
+if name == "ssh":
+    directive = next(arg for arg in args if arg.startswith("UserKnownHostsFile="))
+    paths = shlex.split(directive.split("=", 1)[1])
+    (home / "known-hosts-paths.json").write_text(json.dumps(paths))
+    sys.exit(0)
 if name == "curl":
     url = args[-1]
     with (home / "probes").open("a") as out:
@@ -54,8 +66,10 @@ if operation == "bootstrap":
     config = plistlib.loads(Path(argument).read_bytes())
     label = config["Label"]
     command = config["ProgramArguments"]
+    interval = config.get("StartInterval")
 elif operation == "kickstart":
     command = jobs[label]["command"]
+    interval = jobs[label].get("interval")
 elif operation == "bootout":
     jobs.pop(label, None)
 else:
@@ -66,7 +80,7 @@ if operation != "bootout":
     match = re.search(r"^LISTEN_PORT=(\d+)$", lines, re.MULTILINE)
     port = match[1] if match and len(command) == 1 else ""
     pid = max((job["pid"] for job in jobs.values()), default=100) + 1
-    jobs[label] = dict(port=port, pid=pid, command=command,
+    jobs[label] = dict(port=port, pid=pid, command=command, interval=interval,
                        listening=bool(port) and os.getenv("FAIL_READY_PORT") != port)
 state.write_text(json.dumps(jobs))
 with (home / "actions").open("a") as out:
@@ -84,7 +98,7 @@ class Profiles(unittest.TestCase):
         tool = bin_dir / "platform"
         tool.write_text(f"#!{sys.executable}\n" + PLATFORM)
         tool.chmod(0o755)
-        for name in ("launchctl", "lsof", "gost", "sleep", "curl"):
+        for name in ("launchctl", "lsof", "gost", "sleep", "curl", "ssh", "ssh-keyscan", "ssh-keygen"):
             (bin_dir / name).symlink_to(tool)
         self.env = dict(os.environ, HOME=str(self.home), PATH=f"{bin_dir}:{os.environ['PATH']}")
         self.tunnel("first", 19080)
@@ -168,6 +182,52 @@ class Profiles(unittest.TestCase):
         self.tunnel("first", 19084)
         self.make("reconnect", "tunnel", "first")
         self.assertEqual({job["port"] for job in self.jobs().values()}, {"19083"})
+
+    def test_watchdog_lock_file_can_remain_between_operations(self):
+        lock = self.home / "Library/Application Support/macos-tunnel/.lock"
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+
+    def test_a_down_profile_keeps_its_port_reserved(self):
+        self.install("tunnel", "first")
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.first"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        self.tunnel("second", 19080)
+        self.make("install-tunnel", "tunnel", "second", with_config=True, success=False)
+        self.assertEqual(self.jobs(), jobs)
+
+    def test_check_does_not_probe_without_the_selected_listener(self):
+        self.install("tunnel", "first")
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.first"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        self.make("check", "tunnel", "first", success=False)
+        self.assertFalse((self.home / "probes").exists())
+
+    def test_jump_known_hosts_is_one_path_despite_spaces(self):
+        config = self.home / "first.conf"
+        with config.open("a") as out:
+            print("SSH_JUMP=relay@relay.example.test", file=out)
+            print("SSH_JUMP_HOST_KEY_SHA256=SHA256:fixture", file=out)
+        self.install("tunnel", "first")
+        job = self.jobs()["macos-tunnel.tunnel.first"]
+        subprocess.run([*job["command"], "jump", "ssh.example.test", "22"],
+                       cwd=ROOT, env=self.env, check=True, timeout=5)
+        paths = json.loads((self.home / "known-hosts-paths.json").read_text())
+        self.assertEqual(paths, [str(Path(job["command"][0]).parent / "jump-known-hosts")])
+
+    def test_restart_applies_a_changed_log_cap_schedule(self):
+        self.install("tunnel", "first")
+        self.make("install-log-cap", "tunnel", "first")
+        label = "macos-tunnel.tunnel.first.log-cap"
+        self.assertEqual(self.jobs()[label]["interval"], 300)
+        with (self.home / "first.conf").open("a") as out:
+            print("LOG_CAP_INTERVAL=850", file=out)
+        self.make("restart", "tunnel", "first")
+        self.assertEqual(self.jobs()[label]["interval"], 850)
 
     def test_invalid_name_changes_no_service(self):
         self.make("status", "tunnel", "../tunnel-proxy", success=False)

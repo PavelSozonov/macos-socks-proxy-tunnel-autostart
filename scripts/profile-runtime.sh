@@ -5,7 +5,7 @@
 run_tunnel() {
     local args=(-D "127.0.0.1:$LISTEN_PORT" -C -N
         -o ServerAliveInterval=30 -o ServerAliveCountMax=2
-        -o ExitOnForwardFailure=yes -o TCPKeepAlive=yes -o ConnectTimeout=10
+        -o ExitOnForwardFailure=yes -o TCPKeepAlive=yes
         -o ConnectionAttempts=1 -o BatchMode=yes -o IdentitiesOnly=yes
         -o StrictHostKeyChecking=yes -i "$SSH_KEY_FILE")
     if [[ -n $SSH_JUMP ]]; then
@@ -14,12 +14,14 @@ run_tunnel() {
         printf -v jump_program '%q' "$instance/applied.sh"
         args+=(-o "ProxyCommand=${jump_program//%/%%} jump %h %p")
     fi
-    exec ssh "${args[@]}" "$SSH_USER@$SSH_SERVER"
+    exec ssh -o ConnectTimeout=10 "${args[@]}" "$SSH_USER@$SSH_SERVER"
 }
 
 run_jump() {
+    local known_hosts
+    known_hosts=$(printf '%s' "$instance/jump-known-hosts" | sed 's/[\\"]/\\&/g')
     exec ssh -q -o ConnectTimeout=10 -i "$SSH_KEY_FILE" -o IdentitiesOnly=yes -o BatchMode=yes \
-        -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$instance/jump-known-hosts" \
+        -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=\"${known_hosts//%/%%}\"" \
         -o ConnectionAttempts=1 -W "[$1]:$2" "$SSH_JUMP"
 }
 
@@ -70,5 +72,6 @@ case ${1:-run} in
     log-cap) run_log_cap ;;
     check) check_profile ;;
     watchdog) run_watchdog "${2:-0}" ;;
+    watchdog-restart) watchdog_restart "$2" "$3" ;;
     *) exit 64 ;;
 esac

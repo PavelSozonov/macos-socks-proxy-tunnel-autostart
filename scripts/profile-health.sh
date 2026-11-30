@@ -14,6 +14,10 @@ probe() {
 }
 
 check_profile() {
+    if ! owns_port "$(job_pid "$label")" "$LISTEN_PORT"; then
+        printf '%s: the selected listener is unavailable\n' "$label" >&2
+        return 1
+    fi
     if probe "$WATCHDOG_URL" || probe "$WATCHDOG_FALLBACK_URL"; then
         printf '%s: end-to-end check passed\n' "$label"
     else
@@ -64,23 +68,27 @@ watchdog_step() {
 
     # A user operation may have replaced this process while curl was waiting.
     # Hold the same lock as the installer while checking again and restarting.
-    local current_pid
-    mkdir "$operation_lock" 2>/dev/null || return 0
-    current_pid=$(job_pid "$label")
-    if [[ $current_pid == "$pid" ]] && owns_port "$current_pid" "$SOCKS_PORT"; then
-        if launchctl kickstart -k "$domain/$label" >/dev/null 2>&1; then
-            health_log "both SOCKS checks failed; requested SSH restart"
-        else
-            health_log "both SOCKS checks failed; launchd rejected restart"
-        fi
-        cooldown_until=$(($(date +%s) + backoff))
-        if (( backoff < 300 )); then
-            backoff=$((backoff * 2))
-            if (( backoff > 300 )); then backoff=300; fi
-        fi
-        failures=0
+    local result=0
+    with_profile_lock "$operation_lock" "$instance/applied.sh" watchdog-restart "$pid" "$SOCKS_PORT" \
+        >/dev/null 2>&1 || result=$?
+    case $result in
+        0) health_log "both SOCKS checks failed; requested SSH restart" ;;
+        3) health_log "both SOCKS checks failed; launchd rejected restart" ;;
+        *) return 0 ;;
+    esac
+    cooldown_until=$(($(date +%s) + backoff))
+    if (( backoff < 300 )); then
+        backoff=$((backoff * 2))
+        if (( backoff > 300 )); then backoff=300; fi
     fi
-    rmdir "$operation_lock"
+    failures=0
+}
+
+watchdog_restart() {
+    local expected_pid="$1" port="$2" current_pid
+    current_pid=$(job_pid "$label")
+    [[ $current_pid == "$expected_pid" ]] && owns_port "$current_pid" "$port" || return 2
+    launchctl kickstart -k "$domain/$label" || return 3
 }
 
 healthy() {

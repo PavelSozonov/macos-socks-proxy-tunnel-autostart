@@ -8,6 +8,8 @@ source "$script_dir/profile-lib.sh"
 # shellcheck source=scripts/profile-platform.sh
 source "$script_dir/profile-platform.sh"
 
+locked=0
+if [[ ${1:-} == --locked ]]; then locked=1; shift; fi
 operation=${1:-}
 kind=${2:-}
 name=${3:-}
@@ -24,12 +26,16 @@ active="$instance/applied.sh"
 source_file="$instance/config-path"
 lock="$root/.lock"
 
-# Serialize competing port claims and updates among named profiles.
-lock_profiles() {
-    mkdir -p "$root"
-    mkdir "$lock" 2>/dev/null || fail "Another profile operation is running. Try again shortly."
-    trap 'rmdir "$lock"' EXIT
-}
+# Hold an OS lock for each write, including the listener check and rollback.
+case $operation in
+    install|restart|reconnect|uninstall|install-watchdog|uninstall-watchdog|install-log-cap|uninstall-log-cap)
+        if (( ! locked )); then
+            mkdir -p "$root"
+            with_profile_lock "$lock" bash "$script_dir/profile.sh" --locked "$@"
+            exit
+        fi
+        ;;
+esac
 
 get_source() {
     if [[ -z $config && -f $source_file ]]; then
@@ -46,11 +52,44 @@ applied_port() {
 
 require_applied() { [[ -x $active ]] || fail "Profile $name is not installed."; }
 
+apply_log_cap() {
+    local interval="$1" job="$label.log-cap" plist="$agents/$label.log-cap.plist"
+    if [[ -f $plist ]]; then
+        if grep -Fq "<key>StartInterval</key><integer>$interval</integer>" "$plist"; then
+            if ! loaded "$job"; then start_job "$job"; fi
+            return
+        fi
+        cp -p "$plist" "$plist.previous" || return 1
+        if loaded "$job" && ! launchctl bootout "$domain/$job"; then
+            rm -f -- "$plist.previous"
+            return 1
+        fi
+    fi
+    if write_job "$job" log-cap "<key>StartInterval</key><integer>$interval</integer>" &&
+       start_job "$job"; then
+        rm -f -- "$plist.previous"
+        return
+    fi
+    if [[ -f $plist.previous ]]; then
+        mv -f "$plist.previous" "$plist"
+        start_job "$job" || printf '%s
+' "Could not restore the previous log cap schedule." >&2
+    else
+        rm -f -- "$plist"
+    fi
+    return 1
+}
+
 apply_profile() {
-    local pid owners existing=0 saved_port previous_pid
+    local pid owners existing=0 saved_port previous_pid snapshot
     get_source
     read_config "$config"
-    lock_profiles
+    for snapshot in "$root"/{tunnel,bridge}/*/applied.sh; do
+        [[ -f $snapshot && $snapshot != "$active" ]] || continue
+        if grep -Fqx "LISTEN_PORT=$LISTEN_PORT" "$snapshot"; then
+            fail "Local port $LISTEN_PORT is reserved by another installed profile."
+        fi
+    done
     pid=$(job_pid "$label")
     owners=$(port_owners "$LISTEN_PORT" | awk '{ print $1 }' | sort -u)
     if [[ -n $owners && $owners != "$pid" ]]; then
@@ -86,7 +125,8 @@ apply_profile() {
             fail "Could not pause the watchdog. Profile left unchanged."
         fi
     fi
-    if start_job "$label" && wait_listener "$LISTEN_PORT" "$pid"; then
+    if start_job "$label" && wait_listener "$LISTEN_PORT" "$pid" &&
+       { [[ ! -f $agents/$label.log-cap.plist ]] || apply_log_cap "$LOG_CAP_INTERVAL"; }; then
         printf '%s\n' "$config" > "$source_file"
         rm -f -- "$instance/applied.previous"
         if (( watchdog_running )); then start_job "$label.watchdog"; fi
@@ -113,7 +153,6 @@ case $operation in
     restart) require_applied; apply_profile ;;
     reconnect)
         require_applied
-        lock_profiles
         pid=$(job_pid "$label")
         if ! start_job "$label" || ! wait_listener "$(applied_port)" "$pid"; then
             fail "Profile $name did not reopen its listener."
@@ -137,23 +176,18 @@ case $operation in
     install-watchdog)
         [[ $kind == tunnel ]] || fail "A watchdog monitors a SOCKS tunnel."
         require_applied
-        lock_profiles
         write_job "$label.watchdog" watchdog '<key>KeepAlive</key><true/>'
         start_job "$label.watchdog"
         ;;
     install-log-cap)
         require_applied
-        lock_profiles
         interval=$(sed -n 's/^LOG_CAP_INTERVAL=\([0-9][0-9]*\)$/\1/p' "$active")
-        write_job "$label.log-cap" log-cap "<key>StartInterval</key><integer>$interval</integer>"
-        start_job "$label.log-cap"
+        apply_log_cap "$interval" || fail "Could not apply the log cap schedule."
         ;;
     uninstall-watchdog|uninstall-log-cap)
-        lock_profiles
         remove_job "$label.${operation#uninstall-}"
         ;;
     uninstall)
-        lock_profiles
         require_applied
         if ! remove_job "$label.watchdog" || ! remove_job "$label.log-cap" || ! remove_job "$label"; then
             fail "Could not unload one of the selected profile's jobs."

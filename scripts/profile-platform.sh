@@ -16,3 +16,14 @@ owns_port() {
     [[ -n $pid ]] && port_owners "$port" |
         awk -v pid="$pid" -v address="127.0.0.1:$port" '$1 == pid && $2 == address { ok=1 } END { exit !ok }'
 }
+
+with_profile_lock() {
+    local lock_file="$1"
+    shift
+    if command -v lockf >/dev/null 2>&1; then
+        lockf -k -t 0 "$lock_file" "$@"
+    else
+        # The profile tests also run on Linux, which supplies the same lock via flock.
+        flock -n -E 75 "$lock_file" "$@"
+    fi
+}
