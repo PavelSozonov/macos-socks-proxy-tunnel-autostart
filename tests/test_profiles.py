@@ -1,0 +1,286 @@
+"""Named services with an isolated home and simulated macOS service commands."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORM = r"""
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shlex
+import sys
+
+home = Path(os.environ["HOME"])
+state = home / "jobs.json"
+jobs = json.loads(state.read_text()) if state.exists() else {}
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+if name == "sleep":
+    sys.exit(0)
+if name == "gost":
+    if args[0] == "-C":
+        (home / "last-bridge.yml").write_text(Path(args[1]).read_text())
+    sys.exit(0)
+if name == "lsof":
+    port = next((arg.split(":")[-1] for arg in args if arg.startswith("-iTCP:")), "")
+    owners = [job for job in jobs.values() if job["port"] == port and job["listening"]]
+    if os.getenv("BLOCK_PORT") == port:
+        owners.append({"pid": 7})
+    for job in owners:
+        print(f'p{job["pid"]}\nn127.0.0.1:{port}')
+    sys.exit(not owners)
+if name == "ssh-keyscan":
+    print("relay.example.test ssh-ed25519 test-fixture")
+    sys.exit(0)
+if name == "ssh-keygen":
+    print("256 SHA256:fixture test-fixture (ED25519)")
+    sys.exit(0)
+if name == "ssh":
+    directive = next(arg for arg in args if arg.startswith("UserKnownHostsFile="))
+    paths = shlex.split(directive.split("=", 1)[1])
+    (home / "known-hosts-paths.json").write_text(json.dumps(paths))
+    (home / "ssh-options.json").write_text(json.dumps(args))
+    sys.exit(0)
+if name == "curl":
+    url = args[-1]
+    with (home / "probes").open("a") as out:
+        print(url, file=out)
+    sys.exit(28 if os.getenv("FAIL_PROBES") == "all" or
+             os.getenv("FAIL_PROBES") == "primary" and "google.com" in url else 0)
+
+operation, argument = args[0], args[-1]
+label = argument.rsplit("/", 1)[-1]
+if operation == "print":
+    if label not in jobs:
+        sys.exit(113)
+    print(f'\tpid = {jobs[label]["pid"]}')
+    sys.exit(0)
+if operation == "bootstrap":
+    config = plistlib.loads(Path(argument).read_bytes())
+    label = config["Label"]
+    command = config["ProgramArguments"]
+    interval = config.get("StartInterval")
+elif operation == "kickstart":
+    command = jobs[label]["command"]
+    interval = jobs[label].get("interval")
+elif operation == "bootout":
+    jobs.pop(label, None)
+else:
+    sys.exit(64)
+
+if operation != "bootout":
+    lines = Path(command[0]).read_text() if Path(command[0]).exists() else ""
+    match = re.search(r"^LISTEN_PORT=(\d+)$", lines, re.MULTILINE)
+    port = match[1] if match and len(command) == 1 else ""
+    pid = max((job["pid"] for job in jobs.values()), default=100) + 1
+    jobs[label] = dict(port=port, pid=pid, command=command, interval=interval,
+                       listening=bool(port) and os.getenv("FAIL_READY_PORT") != port)
+state.write_text(json.dumps(jobs))
+with (home / "actions").open("a") as out:
+    print(operation, label, file=out)
+"""
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="tunnel profiles & ")
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        tool = bin_dir / "platform"
+        tool.write_text(f"#!{sys.executable}\n" + PLATFORM)
+        tool.chmod(0o755)
+        for name in ("launchctl", "lsof", "gost", "sleep", "curl", "ssh", "ssh-keyscan", "ssh-keygen"):
+            (bin_dir / name).symlink_to(tool)
+        self.env = dict(os.environ, HOME=str(self.home), PATH=f"{bin_dir}:{os.environ['PATH']}")
+        self.tunnel("first", 19080)
+        self.tunnel("second", 19081)
+        self.bridge("web", 19180, 19081)
+        self.bridge("apps", 19181, 19081)
+
+    def tunnel(self, name, port):
+        (self.home / f"{name}.conf").write_text(
+            f"SSH_USER=tunnel\nSSH_SERVER=ssh.example.test\nSOCKS_PORT={port}\n"
+        )
+
+    def bridge(self, name, port, upstream):
+        (self.home / f"{name}.conf").write_text(f"SOCKS_PORT={upstream}\nGOST_HTTP_PORT={port}\n")
+
+    def make(self, operation, kind, name, *, with_config=False, success=True, **env):
+        variable = "TUNNEL" if kind == "tunnel" else "BRIDGE"
+        args = ["make", operation, f"{variable}={name}"]
+        if with_config:
+            args.append(f"CONFIG={self.home / (name + '.conf')}")
+        result = subprocess.run(
+            args, cwd=ROOT, env=self.env | env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result
+
+    def install(self, kind, name, **kwargs):
+        operation = "install-tunnel" if kind == "tunnel" else "install-http-proxy"
+        result = self.make(operation, kind, name, with_config=True, **kwargs)
+        self.assertIn(f"macos-tunnel.{kind}.{name}", self.jobs())
+        return result
+
+    def jobs(self):
+        path = self.home / "jobs.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def actions(self):
+        path = self.home / "actions"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_independent_tunnels_and_two_bridges_on_one_socks_port(self):
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+        self.install("bridge", "web")
+        self.install("bridge", "apps")
+        self.assertEqual({job["port"] for job in self.jobs().values()},
+                         {"19080", "19081", "19180", "19181"})
+        self.assertIn("web", self.make("status", "bridge", "web").stdout)
+        self.make("uninstall-http-proxy", "bridge", "web")
+        self.assertEqual({job["port"] for job in self.jobs().values()},
+                         {"19080", "19081", "19181"})
+
+    def test_http_bridge_uses_the_configured_socks_port(self):
+        self.install("bridge", "web")
+        job = self.jobs()["macos-tunnel.bridge.web"]
+        subprocess.run(job["command"], cwd=ROOT, env=self.env, check=True, timeout=5)
+        rendered = (self.home / "last-bridge.yml").read_text()
+        self.assertIn("addr: 127.0.0.1:19180", rendered)
+        self.assertIn("addr: 127.0.0.1:19081", rendered)
+        self.assertIn("type: socks5", rendered)
+
+    def test_busy_port_rejects_edit_before_restarting_tunnel(self):
+        self.install("tunnel", "first")
+        previous = self.jobs()
+        self.tunnel("first", 19083)
+        self.make("restart", "tunnel", "first", success=False, BLOCK_PORT="19083")
+        self.assertEqual(self.jobs(), previous)
+        self.assertEqual(len(self.actions()), 1)
+
+    def test_failed_listener_restores_working_config_and_keeps_edits(self):
+        self.install("tunnel", "first")
+        self.tunnel("first", 19083)
+        self.make("restart", "tunnel", "first", success=False, FAIL_READY_PORT="19083")
+        self.assertEqual({job["port"] for job in self.jobs().values()}, {"19080"})
+        self.assertIn("19083", (self.home / "first.conf").read_text())
+
+    def test_restart_applies_edit_and_reconnect_uses_applied_config(self):
+        self.install("tunnel", "first")
+        self.tunnel("first", 19083)
+        self.make("restart", "tunnel", "first")
+        self.tunnel("first", 19084)
+        self.make("reconnect", "tunnel", "first")
+        self.assertEqual({job["port"] for job in self.jobs().values()}, {"19083"})
+
+    def test_watchdog_lock_file_can_remain_between_operations(self):
+        lock = self.home / "Library/Application Support/macos-tunnel/.lock"
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+
+    def test_a_down_profile_keeps_its_port_reserved(self):
+        self.install("tunnel", "first")
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.first"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        self.tunnel("second", 19080)
+        self.make("install-tunnel", "tunnel", "second", with_config=True, success=False)
+        self.assertEqual(self.jobs(), jobs)
+
+    def test_check_does_not_probe_without_the_selected_listener(self):
+        self.install("tunnel", "first")
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.first"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        self.make("check", "tunnel", "first", success=False)
+        self.assertFalse((self.home / "probes").exists())
+
+    def test_jump_known_hosts_is_one_path_despite_spaces(self):
+        config = self.home / "first.conf"
+        with config.open("a") as out:
+            print("SSH_JUMP=relay@relay.example.test", file=out)
+            print("SSH_JUMP_HOST_KEY_SHA256=SHA256:fixture", file=out)
+        self.install("tunnel", "first")
+        job = self.jobs()["macos-tunnel.tunnel.first"]
+        subprocess.run([*job["command"], "jump", "ssh.example.test", "22"],
+                       cwd=ROOT, env=self.env, check=True, timeout=5)
+        paths = json.loads((self.home / "known-hosts-paths.json").read_text())
+        self.assertEqual(paths, [str(Path(job["command"][0]).parent / "jump-known-hosts")])
+        options = json.loads((self.home / "ssh-options.json").read_text())
+        self.assertIn("-F", options)
+        self.assertEqual(options[options.index("-F") + 1], "/dev/null")
+        self.assertIn("GlobalKnownHostsFile=/dev/null", options)
+        self.assertIn("StrictHostKeyChecking=yes", options)
+        self.assertIn("UpdateHostKeys=no", options)
+
+    def test_restart_applies_a_changed_log_cap_schedule(self):
+        self.install("tunnel", "first")
+        self.make("install-log-cap", "tunnel", "first")
+        label = "macos-tunnel.tunnel.first.log-cap"
+        self.assertEqual(self.jobs()[label]["interval"], 300)
+        with (self.home / "first.conf").open("a") as out:
+            print("LOG_CAP_INTERVAL=850", file=out)
+        self.make("restart", "tunnel", "first")
+        self.assertEqual(self.jobs()[label]["interval"], 850)
+
+    def test_invalid_name_changes_no_service(self):
+        self.make("status", "tunnel", "../tunnel-proxy", success=False)
+        self.assertEqual(self.actions(), [])
+
+
+    def watchdog(self, name, cycles, **env):
+        job = self.jobs()[f"macos-tunnel.tunnel.{name}"]
+        result = subprocess.run(
+            [*job["command"], "watchdog", str(cycles)], cwd=ROOT,
+            env=self.env | env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def test_watchdog_leaves_a_closed_port_to_launchd(self):
+        self.install("tunnel", "first")
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.first"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        self.watchdog("first", 6, FAIL_PROBES="all")
+        self.assertEqual(self.actions(), ["bootstrap macos-tunnel.tunnel.first"])
+        self.assertFalse((self.home / "probes").exists())
+
+    def test_watchdog_does_not_restart_when_a_second_target_works(self):
+        self.install("tunnel", "first")
+        self.watchdog("first", 6, FAIL_PROBES="primary")
+        self.assertEqual(self.actions(), ["bootstrap macos-tunnel.tunnel.first"])
+        self.assertIn("cloudflare.com", (self.home / "probes").read_text())
+
+    def test_watchdog_restarts_only_bad_tunnel_and_applies_backoff(self):
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+        self.watchdog("first", 9, FAIL_PROBES="all")
+        self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 1)
+        self.assertNotIn("kickstart macos-tunnel.tunnel.second", self.actions())
+
+    def test_installs_watchdog_as_an_independent_job(self):
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+        self.make("install-watchdog", "tunnel", "second")
+        self.assertIn("macos-tunnel.tunnel.second.watchdog", self.jobs())
+        self.make("uninstall-watchdog", "tunnel", "second")
+        self.assertNotIn("macos-tunnel.tunnel.second.watchdog", self.jobs())
+        self.assertEqual({job["port"] for job in self.jobs().values()}, {"19080", "19081"})
+
+
+if __name__ == "__main__":
+    unittest.main()

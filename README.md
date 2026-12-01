@@ -52,6 +52,74 @@ The underlying scripts live in `scripts/` and can also be run directly.
 
 `.env` is optional — all scripts use sensible defaults (`SOCKS_PORT=8090`, `GOST_HTTP_PORT=8118`). The SOCKS tunnel requires `SSH_USER` and `SSH_SERVER` to be set; gost works out of the box.
 
+## Multiple tunnels and HTTP bridges
+
+Use a distinct name for each SOCKS tunnel and each HTTP bridge. The original
+commands without a name still manage the original services.
+
+Create readable local configuration files outside the Git checkout. Named
+profiles use literal `KEY=value` lines. They also accept blank lines and lines
+starting with `#`. Values are read as written, without shell expansion or
+quotes. Keep real hosts, usernames, key paths and local port assignments out
+of committed files.
+
+For example, the file `~/.config/macos-tunnel/sample.conf` can contain:
+
+```text
+SSH_USER=tunnel
+SSH_SERVER=ssh.example.test
+SOCKS_PORT=19080
+```
+
+A separate file `~/.config/macos-tunnel/sample-web.conf` can contain:
+
+```text
+SOCKS_PORT=19080
+GOST_HTTP_PORT=19180
+```
+
+```bash
+make install-tunnel TUNNEL=sample CONFIG="$HOME/.config/macos-tunnel/sample.conf"
+make install-watchdog TUNNEL=sample
+make install-log-cap TUNNEL=sample
+make install-http-proxy BRIDGE=sample-web CONFIG="$HOME/.config/macos-tunnel/sample-web.conf"
+make install-log-cap BRIDGE=sample-web
+```
+
+An HTTP bridge can use any SOCKS listener on `127.0.0.1`, including an existing
+tunnel installed by the original commands. Several independent bridges can
+forward to the same SOCKS port. Each needs its own HTTP port and name.
+
+- `make status TUNNEL=sample` or `make status BRIDGE=sample-web` shows the selected jobs.
+- `make check TUNNEL=sample` or `make check BRIDGE=sample-web` tests the selected endpoint end to end.
+- `make logs TUNNEL=sample` or `make logs BRIDGE=sample-web` tails the selected service log. The watchdog and log-cap jobs have separate logs in the same profile directory.
+- Edit the local file and run `make restart TUNNEL=sample` or `make restart BRIDGE=sample-web` to apply the new settings. A port collision is rejected up front. If a changed service fails to open its listener, the command attempts to restore the previous settings and reports the result.
+- `make uninstall-http-proxy BRIDGE=sample-web` and `make uninstall-tunnel TUNNEL=sample` unload only that profile and its own auxiliary jobs. Local configuration files and logs are retained.
+
+### Recovering a named tunnel
+
+Use `make reconnect TUNNEL=sample` for a quick manual reset with the last
+applied settings. This does not apply unfinished configuration edits. The
+HTTP bridges stay loaded and use the tunnel once it is available again.
+For a shell shortcut:
+
+```bash
+alias tunnel-reset='make -C "$HOME/path/to/macos-tunnel" reconnect TUNNEL=sample'
+```
+
+Each named watchdog checks one SOCKS tunnel. If the socket is missing, it
+lets launchd recover the SSH job. If the socket is open but traffic repeatedly
+fails, it tries the independent `WATCHDOG_FALLBACK_URL` before restarting. A
+failure starts follow-up probes at the AC cadence, even on battery. Failed
+restarts back off. The log records when end-to-end traffic resumes.
+
+Named files support `SSH_KEY_FILE`, `SSH_JUMP` with
+`SSH_JUMP_HOST_KEY_SHA256`, and the documented watchdog and log-cap settings.
+Named bridges support `GOST_LOG_LEVEL` (`warn`, `error` or `fatal`). Both
+listeners bind to loopback. Managed jobs and logs are under
+`~/Library/LaunchAgents` and
+`~/Library/Application Support/macos-tunnel/`, respectively.
+
 ## Requirements
 
 - SSH key configured for passwordless connection to server — ideally a dedicated account that can only forward ports, see [docs/server-setup.md](docs/server-setup.md)
