@@ -14,14 +14,23 @@ probe() {
 }
 
 check_profile() {
+    local profile_name="${name:-}" proto="HTTP" width="${CHECK_NAME_WIDTH:-10}"
+    local endpoint="(127.0.0.1:$LISTEN_PORT)"
+    if [[ -z $profile_name ]]; then
+        profile_name=$(basename "$instance")
+    fi
+    [[ $kind == tunnel ]] && proto="SOCKS5"
+    if ! [[ $width =~ ^[1-9][0-9]*$ ]]; then
+        width=10
+    fi
     if ! owns_port "$(job_pid "$label")" "$LISTEN_PORT"; then
-        printf '%s: the selected listener is unavailable\n' "$label" >&2
+        printf '✗ %-*s  %-6s %-17s FAIL (listener unavailable)\n' "$width" "$profile_name" "$proto" "$endpoint" >&2
         return 1
     fi
     if probe "$WATCHDOG_URL" || probe "$WATCHDOG_FALLBACK_URL"; then
-        printf '%s: end-to-end check passed (127.0.0.1:%s)\n' "$label" "$LISTEN_PORT"
+        printf '✓ %-*s  %-6s %-17s OK\n' "$width" "$profile_name" "$proto" "$endpoint"
     else
-        printf '%s: both end-to-end checks failed\n' "$label" >&2
+        printf '✗ %-*s  %-6s %-17s FAIL (both end-to-end checks failed)\n' "$width" "$profile_name" "$proto" "$endpoint" >&2
         return 1
     fi
 }

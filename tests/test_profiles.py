@@ -437,6 +437,9 @@ class Profiles(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("LABEL_PREFIX", result.stdout)
         self.assertNotIn("launchd", result.stdout)
+        self.assertNotIn("Entering directory", result.stdout)
+        self.assertIn("✓ node-a      SOCKS5 (127.0.0.1:19085) OK", result.stdout)
+        self.assertIn("✓ http-node-a  HTTP   (127.0.0.1:19185) OK", result.stdout)
         cfg = self.home / ".config/macos-tunnel/node-a.conf"
         self.assertTrue(cfg.exists())
         self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
@@ -595,8 +598,8 @@ class Profiles(unittest.TestCase):
             ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
         )
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertIn("macos-tunnel.tunnel.first: end-to-end check passed (127.0.0.1:19080)", check.stdout)
-        self.assertIn("macos-tunnel.bridge.web: end-to-end check passed (127.0.0.1:19180)", check.stdout)
+        self.assertIn("✓ first       SOCKS5 (127.0.0.1:19080) OK", check.stdout)
+        self.assertIn("✓ web         HTTP   (127.0.0.1:19180) OK", check.stdout)
 
         for target in ("install", "uninstall", "install-tunnel", "uninstall-tunnel", "logs", "restart"):
             with self.subTest(target=target):
@@ -1031,6 +1034,99 @@ class Profiles(unittest.TestCase):
         self.assertIn("SSH_JUMP=u2@hop2.example.test\n", eu_after)
         self.assertIn("SSH_JUMP_HOST_KEY_SHA256=SHA256:fphop2\n", eu_after)
         self.assertNotIn("SHA256:fixture", eu_after)
+
+    def test_check_formatted_output_alignment_and_failure_diagnostics(self):
+        self.tunnel("eu-1", 8090)
+        self.bridge("http-eu-1", 8118, 8090)
+        self.install("tunnel", "eu-1")
+        self.install("bridge", "http-eu-1")
+
+        # Single-profile checks and bulk check produce identical aligned output for <= 10-char names.
+        single_tunnel = self.make("check", "tunnel", "eu-1")
+        single_bridge = self.make("check", "bridge", "http-eu-1")
+        self.assertEqual(single_tunnel.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK\n")
+        self.assertEqual(single_bridge.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n")
+
+        bulk = subprocess.run(
+            ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(bulk.returncode, 0, bulk.stdout + bulk.stderr)
+        self.assertEqual(
+            bulk.stdout.splitlines(),
+            [
+                "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK",
+                "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK",
+            ],
+        )
+
+        # Direct applied.sh check invocation produces the exact same formatted output.
+        for label, expected in (
+            ("macos-tunnel.tunnel.eu-1", "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK\n"),
+            ("macos-tunnel.bridge.http-eu-1", "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n"),
+        ):
+            applied_cmd = self.jobs()[label]["command"]
+            direct = subprocess.run(
+                [*applied_cmd, "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=10
+            )
+            self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
+            self.assertEqual(direct.stdout, expected)
+
+        # Even if an older applied.sh snapshot lacks the new check_profile body, make check still
+        # formats both tunnel and bridge with their loopback port.
+        bridge_applied = Path(self.jobs()["macos-tunnel.bridge.http-eu-1"]["command"][0])
+        bridge_applied.write_text(
+            bridge_applied.read_text().replace(
+                "✓ %-*s  %-6s %-17s OK", "OLD_SNAPSHOT_FORMAT %s %s %s %s"
+            )
+        )
+        legacy_check = self.make("check", "bridge", "http-eu-1")
+        self.assertEqual(legacy_check.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n")
+
+        # Long profile names widen all columns consistently in bulk make check.
+        self.tunnel("work-eu-west", 19090)
+        self.bridge("http-work-eu-west", 19190, 19090)
+        self.install("tunnel", "work-eu-west")
+        self.install("bridge", "http-work-eu-west")
+        wide = subprocess.run(
+            ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(wide.returncode, 0, wide.stdout + wide.stderr)
+        lines = wide.stdout.splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "✓ eu-1               SOCKS5 (127.0.0.1:8090)  OK",
+                "✓ work-eu-west       SOCKS5 (127.0.0.1:19090) OK",
+                "✓ http-eu-1          HTTP   (127.0.0.1:8118)  OK",
+                "✓ http-work-eu-west  HTTP   (127.0.0.1:19190) OK",
+            ],
+        )
+        self.assertEqual({line.index("OK") for line in lines}, {lines[0].index("OK")})
+
+        # Failure path 1: both end-to-end checks fail (tunnel + bridge), never leaking SSH details.
+        for kind, name, expected_err in (
+            ("tunnel", "eu-1", "✗ eu-1        SOCKS5 (127.0.0.1:8090)  FAIL (both end-to-end checks failed)"),
+            ("bridge", "http-eu-1", "✗ http-eu-1   HTTP   (127.0.0.1:8118)  FAIL (both end-to-end checks failed)"),
+        ):
+            failed = self.make("check", kind, name, success=False, FAIL_PROBES="all")
+            self.assertEqual(failed.stdout, "")
+            self.assertIn(expected_err, failed.stderr)
+            self.assertNotIn("ssh.example.test", failed.stderr)
+            self.assertNotIn("id_ed25519", failed.stderr)
+
+        # Failure path 2: listener unavailable (bridge + tunnel).
+        jobs = self.jobs()
+        jobs["macos-tunnel.tunnel.eu-1"]["listening"] = False
+        jobs["macos-tunnel.bridge.http-eu-1"]["listening"] = False
+        (self.home / "jobs.json").write_text(json.dumps(jobs))
+        for kind, name, expected_err in (
+            ("tunnel", "eu-1", "✗ eu-1        SOCKS5 (127.0.0.1:8090)  FAIL (listener unavailable)"),
+            ("bridge", "http-eu-1", "✗ http-eu-1   HTTP   (127.0.0.1:8118)  FAIL (listener unavailable)"),
+        ):
+            down = self.make("check", kind, name, success=False)
+            self.assertEqual(down.stdout, "")
+            self.assertIn(expected_err, down.stderr)
+            self.assertNotIn("ssh.example.test", down.stderr)
 
 
 if __name__ == "__main__":
