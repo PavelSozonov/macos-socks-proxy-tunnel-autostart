@@ -88,9 +88,9 @@ make install-log-cap    BRIDGE=http-sample
 
 ### Fresh macOS setup (multiple nodes)
 
-For guided single-node setup (prompts for host, ports, optional `LABEL_PREFIX`,
-and scans/confirms `SSH_JUMP` fingerprints automatically before creating
-`~/.config/macos-tunnel/<name>.conf` and installing jobs), run:
+For guided single-node setup (prompts for profile name, SSH host, optional
+jump host with automatic fingerprint scan/confirmation, and local ports before
+creating `~/.config/macos-tunnel/<name>.conf` and installing services), run:
 
 ```bash
 make setup
@@ -99,7 +99,7 @@ make setup
 `scripts/setup-profile.sh` also accepts CLI flags (`--non-interactive`,
 `--name`, `--label-prefix`, `--user`, `--server`, `--key-file`, `--jump`,
 `--jump-fp`, `--socks-port`, `--http-port`, `--install`; see `--help`) for
-scripted provisioning.
+custom `LABEL_PREFIX` or scripted provisioning.
 
 To bootstrap several independent tunnel + HTTP bridge pairs on a new Mac:
 

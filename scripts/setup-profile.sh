@@ -105,13 +105,14 @@ confirm() {
     [[ $answer =~ ^[Yy]$ ]]
 }
 
-prompt name "Profile name (e.g. node-a)" ""
+prompt name "Profile name (e.g. home, work)" ""
 [[ $name =~ ^[a-z0-9][a-z0-9-]{0,47}$ ]] ||
     fail "Use a profile name with lowercase letters, digits and hyphens."
 
-prompt label_prefix "launchd label prefix" "macos-tunnel"
-[[ $label_prefix =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ && $label_prefix != *..* ]] ||
-    fail "Set LABEL_PREFIX to lowercase letters, digits, dots and hyphens."
+if [[ -n $label_prefix ]]; then
+    [[ $label_prefix =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ && $label_prefix != *..* ]] ||
+        fail "Set LABEL_PREFIX to lowercase letters, digits, dots and hyphens."
+fi
 
 prompt ssh_user "SSH user" ""
 prompt ssh_server "SSH server hostname or IP" ""
@@ -124,7 +125,7 @@ prompt ssh_key_file "SSH private key path" "~/.ssh/id_ed25519"
     fail "SSH_KEY_FILE must be an absolute path or start with ~/."
 
 if (( ! non_interactive )) && [[ -z $ssh_jump ]]; then
-    prompt ssh_jump "SSH jump hop(s) (user@host[,user@host...], empty for direct)" ""
+    prompt ssh_jump "SSH jump host / bastion (optional, Enter to connect directly)" ""
 fi
 
 if [[ -n $ssh_jump ]]; then
@@ -169,7 +170,7 @@ if ! [[ $socks_port =~ ^[1-9][0-9]{0,4}$ ]] || (( socks_port > 65535 )); then
 fi
 
 if (( ! non_interactive && ! http_port_set )); then
-    prompt http_port "Optional local HTTP bridge port (empty to skip HTTP bridge)" ""
+    prompt http_port "Local HTTP proxy port (optional, Enter to skip HTTP bridge)" ""
 fi
 if [[ -n $http_port ]]; then
     if ! [[ $http_port =~ ^[1-9][0-9]{0,4}$ ]] || (( http_port > 65535 )) || [[ $http_port == "$socks_port" ]]; then
@@ -189,7 +190,9 @@ fi
 mkdir -p "$config_dir"
 chmod 700 "$config_dir"
 {
-    printf 'LABEL_PREFIX=%s\n' "$label_prefix"
+    if [[ -n $label_prefix && $label_prefix != macos-tunnel ]]; then
+        printf 'LABEL_PREFIX=%s\n' "$label_prefix"
+    fi
     printf 'SSH_USER=%s\n' "$ssh_user"
     printf 'SSH_SERVER=%s\n' "$ssh_server"
     printf 'SSH_KEY_FILE=%s\n' "$ssh_key_file"
@@ -213,7 +216,7 @@ if [[ $install_mode == yes ]]; then
 elif [[ $install_mode == no ]]; then
     do_install=0
 elif (( ! non_interactive )); then
-    if confirm "Install and start launchd services now?" y; then
+    if confirm "Install and start background services now?" y; then
         do_install=1
     fi
 fi
