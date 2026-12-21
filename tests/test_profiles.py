@@ -413,7 +413,6 @@ class Profiles(unittest.TestCase):
         answers = "\n".join(
             [
                 "node-a",
-                "com.example.net",
                 "tunnel",
                 "ssh.example.test",
                 "~/.ssh/id_ed25519",
@@ -434,19 +433,21 @@ class Profiles(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LABEL_PREFIX", result.stdout)
+        self.assertNotIn("launchd", result.stdout)
         cfg = self.home / ".config/macos-tunnel/node-a.conf"
         self.assertTrue(cfg.exists())
         self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
         text = cfg.read_text()
-        self.assertIn("LABEL_PREFIX=com.example.net", text)
+        self.assertNotIn("LABEL_PREFIX=", text)
         self.assertIn("SSH_JUMP_HOST_KEY_SHA256=SHA256:fphop1,SHA256:fphop2", text)
         jobs = self.jobs()
         for label in (
-            "com.example.net.tunnel.node-a",
-            "com.example.net.tunnel.node-a.watchdog",
-            "com.example.net.tunnel.node-a.log-cap",
-            "com.example.net.bridge.http-node-a",
-            "com.example.net.bridge.http-node-a.log-cap",
+            "macos-tunnel.tunnel.node-a",
+            "macos-tunnel.tunnel.node-a.watchdog",
+            "macos-tunnel.tunnel.node-a.log-cap",
+            "macos-tunnel.bridge.http-node-a",
+            "macos-tunnel.bridge.http-node-a.log-cap",
         ):
             self.assertIn(label, jobs)
 
