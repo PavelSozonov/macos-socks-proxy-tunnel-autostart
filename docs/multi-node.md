@@ -16,8 +16,8 @@ LABEL_PREFIX=com.example.net
 SSH_USER=tunnel
 SSH_SERVER=vpn.example.com
 SSH_KEY_FILE=~/.ssh/id_ed25519
-SOCKS_PORT=19080
-GOST_HTTP_PORT=19180
+SOCKS_PORT=8090
+GOST_HTTP_PORT=8118
 GOST_LOG_LEVEL=warn
 ```
 
@@ -49,12 +49,12 @@ bash scripts/setup-profile.sh --non-interactive \
   --user tunnel \
   --server vpn.example.com \
   --key-file ~/.ssh/id_ed25519 \
-  --socks-port 19080 \
-  --http-port 19180 \
+  --socks-port 8090 \
+  --http-port 8118 \
   --install
 ```
 
-Run `bash scripts/setup-profile.sh --help` for all options (`--jump`, `--jump-fp`, `--log-level`, `--config-dir`, `--no-install`, `--force`).
+Run `bash scripts/setup-profile.sh --help` for all options (`--jump`, `--jump-fp`, `--log-level`, `--config-dir`, `--dry-run`, `--no-install`, `--force`).
 
 ## Fresh macOS Setup (Multiple Nodes)
 
@@ -71,7 +71,7 @@ To bootstrap several independent tunnel + HTTP bridge pairs on a new Mac:
    git clone https://github.com/PavelSozonov/macos-socks-proxy-tunnel-autostart.git ~/projects/macos-socks-proxy-tunnel-autostart
    ```
 
-3. **Create one combined config per node** under `~/.config/macos-tunnel/` (`chmod 700` dir, `chmod 600` files), e.g. `node-a.conf` (`SOCKS_PORT=19080`, `GOST_HTTP_PORT=19180`) and `node-b.conf` (`SOCKS_PORT=19081`, `GOST_HTTP_PORT=19181`), optionally setting `LABEL_PREFIX` and single- or multi-hop `SSH_JUMP` + `SSH_JUMP_HOST_KEY_SHA256`.
+3. **Create one combined config per node** under `~/.config/macos-tunnel/` (`chmod 700` dir, `chmod 600` files), e.g. `node-a.conf` (`SOCKS_PORT=8090`, `GOST_HTTP_PORT=8118`) and `node-b.conf` (`SOCKS_PORT=8091`, `GOST_HTTP_PORT=8119`), optionally setting `LABEL_PREFIX` and single- or multi-hop `SSH_JUMP` + `SSH_JUMP_HOST_KEY_SHA256`.
 
 4. **Install all profiles**:
    ```bash

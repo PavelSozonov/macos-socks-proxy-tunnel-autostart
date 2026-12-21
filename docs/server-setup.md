@@ -82,8 +82,8 @@ ssh -i ~/.ssh/id_ed25519_tunnel tunnel@your-server.com
 # -> connection closes immediately (nologin) / "PTY allocation request failed"
 
 # Port forwarding must work
-ssh -i ~/.ssh/id_ed25519_tunnel -N -D 1080 tunnel@your-server.com &
-curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me   # prints the server's IP
+ssh -i ~/.ssh/id_ed25519_tunnel -N -D 8090 tunnel@your-server.com &
+curl --socks5-hostname 127.0.0.1:8090 https://ifconfig.me   # prints the server's IP
 kill %1
 ```
 

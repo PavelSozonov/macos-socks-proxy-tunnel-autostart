@@ -32,19 +32,19 @@ Type `    printf 'SSH private key path [~/.ssh/id_ed25519]: '; read -r _k`
 Enter
 Type `    printf 'SSH jump host / bastion (optional, Enter to connect directly): '; read -r _j`
 Enter
-Type `    printf 'Local SOCKS5 port [19080]: '; read -r _sp`
+Type `    printf 'Local SOCKS5 port [8090]: '; read -r _sp`
 Enter
-Type `    printf 'Local HTTP proxy port (optional, Enter to skip HTTP bridge): '; read -r _hp`
+Type `    printf 'Local HTTP proxy port (optional, e.g. 8118, Enter to skip): '; read -r _hp`
 Enter
-Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
-Enter
-Type `    printf 'Install and start background services now? [Y/n]: '; read -r _ok`
+Type `    printf 'Apply and start services? [Y/n]: '; read -r _ok`
 Enter
 Type `    sleep 0.5`
 Enter
+Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
+Enter
 Type `    printf '\033[32m✓\033[0m Installed tunnel, watchdog, http-proxy, log-cap\n'`
 Enter
-Type `    printf '  SOCKS5  127.0.0.1:%s  |  HTTP  127.0.0.1:%s\n' "${_sp:-19080}" "${_hp:-8118}"`
+Type `    printf '  SOCKS5  127.0.0.1:%s  |  HTTP  127.0.0.1:%s\n' "${_sp:-8090}" "${_hp:-8118}"`
 Enter
 Type `    ;;`
 Enter
@@ -97,8 +97,7 @@ Sleep 650ms
 Enter
 Sleep 600ms
 
-Type "8090"
-Sleep 550ms
+Sleep 250ms
 Enter
 Sleep 650ms
 
