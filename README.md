@@ -101,7 +101,10 @@ files on success.
 - `make check TUNNEL=sample` or `make check BRIDGE=sample-web` tests the selected endpoint end to end.
 - `make logs TUNNEL=sample` or `make logs BRIDGE=sample-web` tails the selected service log. The watchdog and log-cap jobs have separate logs in the same profile directory.
 - Edit the local file and run `make restart TUNNEL=sample` or `make restart BRIDGE=sample-web` to apply the new settings. A port collision is rejected up front. If a changed service fails to open its listener, the command attempts to restore the previous settings and reports the result.
+- `make status-all`, `make reconnect-all` and `make check-all` run across every installed named profile (`reconnect-all` targets tunnels; bridges are stateless).
 - `make uninstall-http-proxy BRIDGE=sample-web` and `make uninstall-tunnel TUNNEL=sample` unload only that profile and its own auxiliary jobs. Local configuration files and logs are retained.
+
+`SSH_JUMP` also accepts a comma-separated multi-hop chain (`user1@hop1,user2@hop2`), paired with a matching comma-separated list of pinned `SHA256:` host key fingerprints in `SSH_JUMP_HOST_KEY_SHA256`.
 
 ### Recovering a named tunnel
 

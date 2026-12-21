@@ -8,7 +8,7 @@ SERVICES := tunnel-proxy gost-proxy tunnel-watchdog log-cap
 .DEFAULT_GOAL := help
 .PHONY: help check-gost install install-tunnel install-http-proxy install-watchdog install-log-cap \
         uninstall uninstall-tunnel uninstall-http-proxy uninstall-watchdog uninstall-log-cap \
-        status logs restart check lint
+        status logs restart check status-all reconnect-all check-all lint
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -96,6 +96,15 @@ check: ## Run the health check through the SOCKS proxy once
 	@. ./.env 2>/dev/null; curl --socks5-hostname 127.0.0.1:$${SOCKS_PORT:-8090} -m $${WATCHDOG_TIMEOUT:-8} -fsS -o /dev/null $${WATCHDOG_URL:-http://www.google.com/generate_204} && echo "tunnel OK"
 
 endif
+
+status-all: ## Show state of all installed named profiles
+	@bash scripts/profile-all.sh status
+
+reconnect-all: ## Reconnect all installed named tunnels
+	@bash scripts/profile-all.sh reconnect
+
+check-all: ## Run end-to-end health checks for all installed named profiles
+	@bash scripts/profile-all.sh check
 
 lint: ## Run the same checks as CI (pre-commit: whitespace, file endings, shellcheck)
 	@pre-commit run --all-files
