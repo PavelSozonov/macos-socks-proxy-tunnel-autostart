@@ -12,7 +12,7 @@ Set Padding 20
 Set WindowBar Colorful
 Set BorderRadius 10
 Set Framerate 15
-Set TypingSpeed 40ms
+Set TypingSpeed 70ms
 Set Theme "Catppuccin Mocha"
 
 Hide
@@ -40,7 +40,7 @@ Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
 Enter
 Type `    printf 'Install and start background services now? [Y/n]: '; read -r _ok`
 Enter
-Type `    sleep 0.25`
+Type `    sleep 0.5`
 Enter
 Type `    printf '\033[32m✓\033[0m Installed tunnel, watchdog, http-proxy, log-cap\n'`
 Enter
@@ -56,7 +56,7 @@ Type `    ;;`
 Enter
 Type `  check|check-all)`
 Enter
-Type `    sleep 0.25`
+Type `    sleep 0.5`
 Enter
 Type `    printf '  \033[32m✓\033[0m eu-1      SOCKS5 (127.0.0.1:8090)  \033[32mOK\033[0m\n'`
 Enter
@@ -71,44 +71,49 @@ Enter
 Sleep 200ms
 Show
 
-Sleep 350ms
+Sleep 600ms
 Type "make setup"
 Enter
-Sleep 250ms
+Sleep 500ms
 
 Type "eu-1"
+Sleep 550ms
 Enter
-Sleep 150ms
+Sleep 600ms
 
 Type "tunnel"
+Sleep 550ms
 Enter
-Sleep 150ms
+Sleep 600ms
 
 Type "vpn.example.com"
+Sleep 550ms
 Enter
-Sleep 150ms
+Sleep 650ms
 
 Enter
-Sleep 150ms
+Sleep 650ms
 
 Enter
-Sleep 150ms
+Sleep 600ms
 
 Type "8090"
+Sleep 550ms
 Enter
-Sleep 150ms
+Sleep 650ms
 
 Type "8118"
+Sleep 550ms
 Enter
-Sleep 250ms
+Sleep 700ms
 
 Enter
-Sleep 1200ms
+Sleep 2800ms
 
 Type "make status"
 Enter
-Sleep 1500ms
+Sleep 3000ms
 
 Type "make check"
 Enter
-Sleep 3400ms
+Sleep 5000ms
