@@ -38,10 +38,14 @@ if name == "lsof":
         print(f'p{job["pid"]}\nn127.0.0.1:{port}')
     sys.exit(not owners)
 if name == "ssh-keyscan":
-    print("relay.example.test ssh-ed25519 test-fixture")
+    host = args[-1]
+    print(f"{host} ssh-ed25519 key-{host}")
     sys.exit(0)
 if name == "ssh-keygen":
-    print("256 SHA256:fixture test-fixture (ED25519)")
+    line = sys.stdin.read().strip()
+    host = line.split()[0] if line else ""
+    fp = "SHA256:fixture" if host == "relay.example.test" else f"SHA256:fp{host.split('.')[0]}"
+    print(f"256 {fp} {host} (ED25519)")
     sys.exit(0)
 if name == "ssh":
     directive = next(arg for arg in args if arg.startswith("UserKnownHostsFile="))
@@ -329,6 +333,81 @@ class Profiles(unittest.TestCase):
                 )
                 self.make("install-http-proxy", "bridge", "web", with_config=True, success=False)
                 self.assertEqual(self.jobs(), {})
+
+    def test_multihop_jump_verifies_all_fingerprints_and_passes_proxy_jump(self):
+        config = self.home / "first.conf"
+        with config.open("a") as out:
+            print("SSH_JUMP=u1@hop1.example.test,u2@hop2.example.test,u3@hop3.example.test", file=out)
+            print("SSH_JUMP_HOST_KEY_SHA256=SHA256:fphop1,SHA256:fphop2,SHA256:fphop3", file=out)
+        self.install("tunnel", "first")
+        job = self.jobs()["macos-tunnel.tunnel.first"]
+        known_hosts_file = Path(job["command"][0]).parent / "jump-known-hosts"
+        # Trigger run_tunnel's jump-known-hosts writer by inspecting applied.sh directly,
+        # and verify run_jump passes -J for the first two hops and targets the third hop.
+        subprocess.run(
+            [*job["command"], "jump", "ssh.example.test", "22"],
+            cwd=ROOT,
+            env=self.env,
+            check=True,
+            timeout=5,
+        )
+        options = json.loads((self.home / "ssh-options.json").read_text())
+        self.assertIn("-J", options)
+        self.assertEqual(options[options.index("-J") + 1], "u1@hop1.example.test,u2@hop2.example.test")
+        self.assertEqual(options[-1], "u3@hop3.example.test")
+        applied = Path(job["command"][0]).read_text()
+        self.assertIn("hop1.example.test ssh-ed25519 key-hop1.example.test", applied)
+        self.assertIn("hop2.example.test ssh-ed25519 key-hop2.example.test", applied)
+        self.assertIn("hop3.example.test ssh-ed25519 key-hop3.example.test", applied)
+        self.assertEqual(
+            json.loads((self.home / "known-hosts-paths.json").read_text()),
+            [str(known_hosts_file)],
+        )
+
+    def test_multihop_jump_rejects_mismatched_count_or_fingerprint(self):
+        for jumps, fps in (
+            ("u1@hop1.example.test,u2@hop2.example.test", "SHA256:fphop1"),
+            ("u1@hop1.example.test,u2@hop2.example.test", "SHA256:fphop1,SHA256:wrongfp"),
+            ("u1@hop1.example.test,", "SHA256:fphop1,SHA256:fphop2"),
+        ):
+            with self.subTest(jumps=jumps, fps=fps):
+                self.tunnel("second", 19081)
+                with (self.home / "second.conf").open("a") as out:
+                    print(f"SSH_JUMP={jumps}", file=out)
+                    print(f"SSH_JUMP_HOST_KEY_SHA256={fps}", file=out)
+                self.make("install-tunnel", "tunnel", "second", with_config=True, success=False)
+                self.assertNotIn("macos-tunnel.tunnel.second", self.jobs())
+
+    def test_bulk_status_reconnect_and_check_all_profiles(self):
+        empty_status = subprocess.run(
+            ["make", "status-all"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(empty_status.returncode, 0, empty_status.stdout + empty_status.stderr)
+        self.assertIn("No named profiles installed", empty_status.stdout)
+
+        self.install("tunnel", "first")
+        self.install("tunnel", "second")
+        self.install("bridge", "web")
+        status = subprocess.run(
+            ["make", "status-all"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn("macos-tunnel.tunnel.first loaded", status.stdout)
+        self.assertIn("macos-tunnel.tunnel.second loaded", status.stdout)
+        self.assertIn("macos-tunnel.bridge.web loaded", status.stdout)
+
+        reconnect = subprocess.run(
+            ["make", "reconnect-all"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(reconnect.returncode, 0, reconnect.stdout + reconnect.stderr)
+        self.assertIn("kickstart macos-tunnel.tunnel.first", self.actions())
+        self.assertIn("kickstart macos-tunnel.tunnel.second", self.actions())
+        self.assertNotIn("kickstart macos-tunnel.bridge.web", self.actions())
+
+        check = subprocess.run(
+            ["make", "check-all"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
 
 if __name__ == "__main__":

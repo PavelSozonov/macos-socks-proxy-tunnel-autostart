@@ -60,9 +60,19 @@ read_config() {
     SSH_KEY_FILE=${SSH_KEY_FILE/#\~/$HOME}
     [[ $SSH_KEY_FILE == /* ]] || fail "SSH_KEY_FILE must be an absolute path or start with ~/."
     if [[ -n $SSH_JUMP || -n $SSH_JUMP_HOST_KEY_SHA256 ]]; then
-        [[ $SSH_JUMP =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-           $SSH_JUMP_HOST_KEY_SHA256 =~ ^SHA256:[A-Za-z0-9+/]+$ ]] ||
-            fail "Set both SSH_JUMP (user@host) and its SHA256 host key fingerprint."
+        [[ -n $SSH_JUMP && -n $SSH_JUMP_HOST_KEY_SHA256 ]] ||
+            fail "Set both SSH_JUMP (user@host[,user@host...]) and matching SHA256 host key fingerprints."
+        local -a jumps fps
+        local i
+        IFS=',' read -r -a jumps <<< "$SSH_JUMP"
+        IFS=',' read -r -a fps <<< "$SSH_JUMP_HOST_KEY_SHA256"
+        [[ $SSH_JUMP != *, && $SSH_JUMP_HOST_KEY_SHA256 != *, && ${#jumps[@]} -eq ${#fps[@]} ]] ||
+            fail "Provide one SHA256 host key fingerprint per SSH_JUMP hop."
+        for ((i=0; i<${#jumps[@]}; i++)); do
+            [[ ${jumps[i]} =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9][A-Za-z0-9.-]*$ &&
+               ${fps[i]} =~ ^SHA256:[A-Za-z0-9+/]+$ ]] ||
+                fail "Set each SSH_JUMP hop (user@host) and its SHA256 host key fingerprint."
+        done
     fi
 }
 
@@ -72,12 +82,19 @@ prepare_runtime() {
         return
     fi
     [[ -n $SSH_JUMP ]] || return 0
-    local actual
-    JUMP_KEY_LINE=$(ssh-keyscan -T 5 -t ed25519 "${SSH_JUMP#*@}" 2>/dev/null |
-        awk '$2 == "ssh-ed25519" && !seen++ { print }') || fail "Could not read the jump host key."
-    [[ -n $JUMP_KEY_LINE ]] || fail "Could not read the jump host key."
-    actual=$(printf '%s\n' "$JUMP_KEY_LINE" | ssh-keygen -lf - | awk '{ print $2 }')
-    [[ $actual == "$SSH_JUMP_HOST_KEY_SHA256" ]] || fail "Jump host fingerprint mismatch."
+    local -a jumps fps
+    local i line actual lines=""
+    IFS=',' read -r -a jumps <<< "$SSH_JUMP"
+    IFS=',' read -r -a fps <<< "$SSH_JUMP_HOST_KEY_SHA256"
+    for ((i=0; i<${#jumps[@]}; i++)); do
+        line=$(ssh-keyscan -T 5 -t ed25519 "${jumps[i]#*@}" 2>/dev/null |
+            awk '$2 == "ssh-ed25519" && !seen++ { print }') || fail "Could not read the jump host key."
+        [[ -n $line ]] || fail "Could not read the jump host key."
+        actual=$(printf '%s\n' "$line" | ssh-keygen -lf - | awk '{ print $2 }')
+        [[ $actual == "${fps[i]}" ]] || fail "Jump host fingerprint mismatch."
+        lines="${lines:+${lines}$'\n'}${line}"
+    done
+    JUMP_KEY_LINE=$lines
 }
 
 write_runtime() {

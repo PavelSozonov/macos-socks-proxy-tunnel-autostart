@@ -18,13 +18,19 @@ run_tunnel() {
 }
 
 run_jump() {
-    local known_hosts
+    local known_hosts target_hop="$SSH_JUMP"
+    local -a jump_args=()
     known_hosts=$(printf '%s' "$instance/jump-known-hosts" | sed 's/[\\"]/\\&/g')
+    if [[ $SSH_JUMP == *,* ]]; then
+        jump_args=(-J "${SSH_JUMP%,*}")
+        target_hop="${SSH_JUMP##*,}"
+    fi
     exec ssh -q -F /dev/null -o ConnectTimeout=10 -i "$SSH_KEY_FILE" \
         -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
         -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no \
         -o "UserKnownHostsFile=\"${known_hosts//%/%%}\"" \
-        -o ConnectionAttempts=1 -W "[$1]:$2" "$SSH_JUMP"
+        -o ConnectionAttempts=1 ${jump_args[@]+"${jump_args[@]}"} \
+        -W "[$1]:$2" "$target_hop"
 }
 
 run_bridge() {
