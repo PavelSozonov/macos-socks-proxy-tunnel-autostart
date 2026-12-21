@@ -3,9 +3,9 @@ set -eu
 umask 077
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=scripts/profile-lib.sh
+# shellcheck source=scripts/profile-lib.sh disable=SC1091
 source "$script_dir/profile-lib.sh"
-# shellcheck source=scripts/profile-platform.sh
+# shellcheck source=scripts/profile-platform.sh disable=SC1091
 source "$script_dir/profile-platform.sh"
 
 locked=0
@@ -25,6 +25,15 @@ instance="$root/$kind/$name"
 active="$instance/applied.sh"
 source_file="$instance/config-path"
 lock="$root/.lock"
+
+applied_label() {
+    sed -n 's/^label=\(.*\)$/\1/p' "$active"
+}
+
+if [[ -f $active ]]; then
+    saved_label=$(applied_label)
+    [[ -n $saved_label ]] && label="$saved_label"
+fi
 
 # Hold an OS lock for each write, including the listener check and rollback.
 case $operation in
@@ -81,24 +90,31 @@ apply_log_cap() {
 }
 
 apply_profile() {
-    local pid owners existing=0 saved_port previous_pid snapshot
+    local pid owners existing=0 saved_port previous_pid snapshot saved_label="$label" renamed=0 had_log_cap=0
     get_source
     read_config "$config"
+    label="$LABEL_PREFIX.$kind.$name"
     for snapshot in "$root"/{tunnel,bridge}/*/applied.sh; do
         [[ -f $snapshot && $snapshot != "$active" ]] || continue
         if grep -Fqx "LISTEN_PORT=$LISTEN_PORT" "$snapshot"; then
             fail "Local port $LISTEN_PORT is reserved by another installed profile."
         fi
     done
-    pid=$(job_pid "$label")
+    if [[ -f $active ]]; then
+        existing=1
+        saved_port=$(applied_port)
+        pid=$(job_pid "$saved_label")
+        if [[ $label != "$saved_label" ]]; then
+            renamed=1
+        fi
+    else
+        pid=$(job_pid "$label")
+    fi
     owners=$(port_owners "$LISTEN_PORT" | awk '{ print $1 }' | sort -u)
     if [[ -n $owners && $owners != "$pid" ]]; then
         fail "Local port $LISTEN_PORT is already in use."
     fi
-    if [[ -f $active ]]; then
-        existing=1
-        saved_port=$(applied_port)
-    else
+    if (( ! existing || renamed )); then
         local job
         for job in "$label" "$label.watchdog" "$label.log-cap"; do
             if [[ -e $agents/$job.plist ]] || loaded "$job"; then
@@ -111,6 +127,10 @@ apply_profile() {
     write_runtime "$instance/applied.next"
     if (( existing )); then
         cp -p "$active" "$instance/applied.previous"
+        [[ -f $agents/$saved_label.log-cap.plist ]] && had_log_cap=1
+        if (( renamed )); then
+            write_job "$label" "" '<key>KeepAlive</key><true/>'
+        fi
     else
         write_job "$label" "" '<key>KeepAlive</key><true/>'
     fi
@@ -118,23 +138,47 @@ apply_profile() {
     # The watchdog uses the same snapshot at launch. Refresh it before changing
     # the listener so it cannot probe a stale port while the job is starting.
     local watchdog_running=0
-    if loaded "$label.watchdog"; then
+    if loaded "$saved_label.watchdog"; then
         watchdog_running=1
-        if ! launchctl bootout "$domain/$label.watchdog"; then
+        if ! launchctl bootout "$domain/$saved_label.watchdog"; then
             mv -f "$instance/applied.previous" "$active"
+            if (( renamed )); then rm -f -- "$agents/$label.plist"; fi
             fail "Could not pause the watchdog. Profile left unchanged."
         fi
     fi
+    if (( renamed )) && loaded "$saved_label"; then
+        if ! launchctl bootout "$domain/$saved_label"; then
+            mv -f "$instance/applied.previous" "$active"
+            rm -f -- "$agents/$label.plist"
+            if (( watchdog_running )); then start_job "$saved_label.watchdog"; fi
+            fail "Could not unload the previous service. Profile left unchanged."
+        fi
+    fi
     if start_job "$label" && wait_listener "$LISTEN_PORT" "$pid" &&
-       { [[ ! -f $agents/$label.log-cap.plist ]] || apply_log_cap "$LOG_CAP_INTERVAL"; }; then
+       { (( ! had_log_cap )) || apply_log_cap "$LOG_CAP_INTERVAL"; }; then
         printf '%s\n' "$config" > "$source_file"
         rm -f -- "$instance/applied.previous"
-        if (( watchdog_running )); then start_job "$label.watchdog"; fi
+        if (( renamed )); then
+            if (( had_log_cap )); then remove_job "$saved_label.log-cap" || true; fi
+            rm -f -- "$agents/$saved_label.plist"
+            if (( watchdog_running )); then
+                rm -f -- "$agents/$saved_label.watchdog.plist"
+                write_job "$label.watchdog" watchdog '<key>KeepAlive</key><true/>'
+                start_job "$label.watchdog"
+            fi
+        elif (( watchdog_running )); then
+            start_job "$label.watchdog"
+        fi
         printf '%s is listening on 127.0.0.1:%s\n' "$label" "$LISTEN_PORT"
         return
     fi
 
     if (( existing )); then
+        if (( renamed )); then
+            remove_job "$label.log-cap" || true
+            remove_job "$label" || true
+            label="$saved_label"
+        fi
         mv -f "$instance/applied.previous" "$active"
         previous_pid=$(job_pid "$label")
         if start_job "$label" && wait_listener "$saved_port" "$previous_pid"; then

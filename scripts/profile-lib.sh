@@ -17,6 +17,7 @@ read_config() {
     [[ -f $1 && -r $1 ]] || fail "Could not read the profile configuration."
     SSH_USER='' SSH_SERVER='' SSH_KEY_FILE="$HOME/.ssh/id_ed25519"
     SSH_JUMP='' SSH_JUMP_HOST_KEY_SHA256='' JUMP_KEY_LINE='' GOST_BIN=''
+    LABEL_PREFIX=macos-tunnel
     SOCKS_PORT='' GOST_HTTP_PORT='' GOST_LOG_LEVEL=warn
     WATCHDOG_INTERVAL=3 WATCHDOG_INTERVAL_BATTERY=60 WATCHDOG_FAILURES=3 WATCHDOG_TIMEOUT=8
     WATCHDOG_URL=http://www.google.com/generate_204
@@ -28,11 +29,13 @@ read_config() {
         key=${line%%=*}
         value=${line#*=}
         case $key in
-            SSH_USER|SSH_SERVER|SSH_KEY_FILE|SSH_JUMP|SSH_JUMP_HOST_KEY_SHA256|SOCKS_PORT|GOST_HTTP_PORT|GOST_LOG_LEVEL|WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
+            LABEL_PREFIX|SSH_USER|SSH_SERVER|SSH_KEY_FILE|SSH_JUMP|SSH_JUMP_HOST_KEY_SHA256|SOCKS_PORT|GOST_HTTP_PORT|GOST_LOG_LEVEL|WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
                 printf -v "$key" '%s' "$value" ;;
             *) fail "Unknown setting in the profile." ;;
         esac
     done < "$1"
+    [[ $LABEL_PREFIX =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ && $LABEL_PREFIX != *..* ]] ||
+        fail "Set LABEL_PREFIX to lowercase letters, digits, dots and hyphens."
     valid_port "$SOCKS_PORT" || fail "Set SOCKS_PORT to a port from 1 to 65535."
     local item
     for item in "$WATCHDOG_INTERVAL" "$WATCHDOG_INTERVAL_BATTERY" "$WATCHDOG_FAILURES" "$WATCHDOG_TIMEOUT" "$LOG_CAP_INTERVAL"; do

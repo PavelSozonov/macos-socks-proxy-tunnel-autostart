@@ -90,6 +90,13 @@ An HTTP bridge can use any SOCKS listener on `127.0.0.1`, including an existing
 tunnel installed by the original commands. Several independent bridges can
 forward to the same SOCKS port. Each needs its own HTTP port and name.
 
+Set an optional `LABEL_PREFIX` (default: `macos-tunnel`, lowercase letters,
+digits, dots and hyphens, e.g. `LABEL_PREFIX=com.example.net`) in a profile
+configuration file to customize the reverse-DNS launchd service labels
+(`<LABEL_PREFIX>.<kind>.<name>`). Changing `LABEL_PREFIX` and running
+`make restart` migrates the existing launchd jobs and removes the old plist
+files on success.
+
 - `make status TUNNEL=sample` or `make status BRIDGE=sample-web` shows the selected jobs.
 - `make check TUNNEL=sample` or `make check BRIDGE=sample-web` tests the selected endpoint end to end.
 - `make logs TUNNEL=sample` or `make logs BRIDGE=sample-web` tails the selected service log. The watchdog and log-cap jobs have separate logs in the same profile directory.
