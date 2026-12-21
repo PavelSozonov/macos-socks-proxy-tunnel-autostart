@@ -37,6 +37,7 @@ USAGE
 
 name=""
 label_prefix=""
+label_prefix_set=0
 ssh_user=""
 ssh_server=""
 ssh_key_file=""
@@ -46,15 +47,24 @@ socks_port=""
 http_port=""
 http_port_set=0
 log_level="warn"
+log_level_set=0
 config_dir="$HOME/.config/macos-tunnel"
 install_mode=""
 force=0
 non_interactive=0
+tmp_file=""
+
+cleanup() {
+    if [[ -n $tmp_file ]]; then
+        rm -f -- "$tmp_file"
+    fi
+}
+trap cleanup EXIT
 
 while (( $# > 0 )); do
     case $1 in
         --name) name=${2:-}; shift 2 ;;
-        --label-prefix) label_prefix=${2:-}; shift 2 ;;
+        --label-prefix) label_prefix=${2:-}; label_prefix_set=1; shift 2 ;;
         --user) ssh_user=${2:-}; shift 2 ;;
         --server) ssh_server=${2:-}; shift 2 ;;
         --key-file) ssh_key_file=${2:-}; shift 2 ;;
@@ -62,7 +72,7 @@ while (( $# > 0 )); do
         --jump-fp) ssh_jump_fp=${2:-}; shift 2 ;;
         --socks-port) socks_port=${2:-}; shift 2 ;;
         --http-port) http_port=${2:-}; http_port_set=1; shift 2 ;;
-        --log-level) log_level=${2:-}; shift 2 ;;
+        --log-level) log_level=${2:-}; log_level_set=1; shift 2 ;;
         --config-dir) config_dir=${2:-}; shift 2 ;;
         --install) install_mode="yes"; shift ;;
         --no-install) install_mode="no"; shift ;;
@@ -180,15 +190,54 @@ if [[ -n $http_port ]]; then
 fi
 
 config_file="$config_dir/$name.conf"
-if [[ -e $config_file && $force -eq 0 ]]; then
-    if (( non_interactive )); then
-        fail "Config file already exists: $config_file (pass --force to overwrite)."
-    fi
-    confirm "Overwrite existing $config_file?" n || fail "Aborted: existing config kept."
+existing_label_prefix=""
+existing_log_level=""
+preserved_keys=()
+preserved_vals=()
+if [[ -f $config_file && -r $config_file ]]; then
+    while IFS= read -r line || [[ -n $line ]]; do
+        [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        [[ $line == *=* ]] || continue
+        key=${line%%=*}
+        value=${line#*=}
+        case $key in
+            LABEL_PREFIX)
+                existing_label_prefix="$value"
+                ;;
+            GOST_LOG_LEVEL)
+                existing_log_level="$value"
+                ;;
+            WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
+                found_idx=-1
+                for ((i=0; i<${#preserved_keys[@]}; i++)); do
+                    if [[ ${preserved_keys[i]} == "$key" ]]; then
+                        found_idx=$i
+                        break
+                    fi
+                done
+                if (( found_idx >= 0 )); then
+                    preserved_vals[found_idx]="$value"
+                else
+                    preserved_keys+=("$key")
+                    preserved_vals+=("$value")
+                fi
+                ;;
+        esac
+    done < "$config_file"
+fi
+
+if (( ! label_prefix_set )) && [[ -n $existing_label_prefix ]]; then
+    [[ $existing_label_prefix =~ ^[a-z0-9][a-z0-9.-]*[a-z0-9]$ && $existing_label_prefix != *..* ]] ||
+        fail "Existing LABEL_PREFIX in $config_file is invalid."
+    label_prefix="$existing_label_prefix"
+fi
+if (( ! log_level_set )) && [[ -n $http_port && $existing_log_level =~ ^(warn|error|fatal)$ ]]; then
+    log_level="$existing_log_level"
 fi
 
 mkdir -p "$config_dir"
 chmod 700 "$config_dir"
+tmp_file=$(mktemp "$config_dir/.${name}.conf.XXXXXX")
 {
     if [[ -n $label_prefix && $label_prefix != macos-tunnel ]]; then
         printf 'LABEL_PREFIX=%s\n' "$label_prefix"
@@ -205,10 +254,33 @@ chmod 700 "$config_dir"
         printf 'GOST_HTTP_PORT=%s\n' "$http_port"
         printf 'GOST_LOG_LEVEL=%s\n' "$log_level"
     fi
-} > "$config_file.tmp"
-chmod 600 "$config_file.tmp"
-mv -f "$config_file.tmp" "$config_file"
-printf 'Wrote %s\n' "$config_file"
+    for ((i=0; i<${#preserved_keys[@]}; i++)); do
+        printf '%s=%s\n' "${preserved_keys[i]}" "${preserved_vals[i]}"
+    done
+} > "$tmp_file"
+chmod 600 "$tmp_file"
+
+if [[ -e $config_file ]]; then
+    if [[ -f $config_file ]] && cmp -s -- "$tmp_file" "$config_file"; then
+        rm -f -- "$tmp_file"
+        tmp_file=""
+        printf 'Config unchanged: %s\n' "$config_file"
+    else
+        if (( ! force )); then
+            if (( non_interactive )); then
+                fail "Config file already exists: $config_file (pass --force to overwrite)."
+            fi
+            confirm "Overwrite existing $config_file?" n || fail "Aborted: existing config kept."
+        fi
+        mv -f -- "$tmp_file" "$config_file"
+        tmp_file=""
+        printf 'Wrote %s\n' "$config_file"
+    fi
+else
+    mv -f -- "$tmp_file" "$config_file"
+    tmp_file=""
+    printf 'Wrote %s\n' "$config_file"
+fi
 
 do_install=0
 if [[ $install_mode == yes ]]; then

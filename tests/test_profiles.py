@@ -697,6 +697,94 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("GOST_HTTP_PORT=", int_cfg)
         self.assertEqual(self.jobs(), {})
 
+    def test_setup_profile_idempotent_rerun_with_same_values(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        base_args = [
+            "bash",
+            script,
+            "--non-interactive",
+            "--name",
+            "idem",
+            "--label-prefix",
+            "com.example.net",
+            "--user",
+            "tunnel",
+            "--server",
+            "ssh.example.test",
+            "--socks-port",
+            "8090",
+            "--http-port",
+            "8118",
+            "--install",
+        ]
+        first = subprocess.run(
+            base_args, cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        expected_labels = {
+            "com.example.net.tunnel.idem",
+            "com.example.net.tunnel.idem.watchdog",
+            "com.example.net.tunnel.idem.log-cap",
+            "com.example.net.bridge.http-idem",
+            "com.example.net.bridge.http-idem.log-cap",
+        }
+        self.assertEqual(set(self.jobs()), expected_labels)
+
+        # Second run with identical values succeeds without --force and keeps all 5 jobs.
+        second = subprocess.run(
+            base_args, cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("Config unchanged:", second.stdout)
+        self.assertEqual(set(self.jobs()), expected_labels)
+
+        # Add custom watchdog/log-cap overrides, then rerun WITHOUT --label-prefix and WITHOUT --force:
+        # existing LABEL_PREFIX and custom WATCHDOG_*/LOG_CAP_* must be preserved and labels unchanged.
+        cfg = self.home / ".config/macos-tunnel/idem.conf"
+        with cfg.open("a") as out:
+            print("WATCHDOG_TIMEOUT=6", file=out)
+            print("LOG_CAP_INTERVAL=600", file=out)
+        expected_cfg = cfg.read_text()
+
+        rerun_without_prefix = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "idem",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "8090",
+                "--http-port",
+                "8118",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            rerun_without_prefix.returncode,
+            0,
+            rerun_without_prefix.stdout + rerun_without_prefix.stderr,
+        )
+        self.assertIn("Config unchanged:", rerun_without_prefix.stdout)
+        self.assertEqual(cfg.read_text(), expected_cfg)
+        self.assertEqual(set(self.jobs()), expected_labels)
+        applied = Path(self.jobs()["com.example.net.tunnel.idem"]["command"][0]).read_text().splitlines()
+        self.assertIn("WATCHDOG_TIMEOUT=6", applied)
+        self.assertIn("LOG_CAP_INTERVAL=600", applied)
+        self.assertEqual(self.jobs()["com.example.net.tunnel.idem.log-cap"]["interval"], 600)
+
+        # Ensure no leftover temp files remain in config dir.
+        self.assertEqual([p.name for p in cfg.parent.iterdir()], ["idem.conf"])
+
 
 if __name__ == "__main__":
     unittest.main()
