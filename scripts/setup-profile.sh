@@ -23,8 +23,8 @@ Options:
   --key-file PATH          SSH private key path (default: ~/.ssh/id_ed25519)
   --jump HOPS              Optional comma-separated SSH_JUMP hops (user@host,...)
   --jump-fp FINGERPRINTS   Comma-separated SHA256 fingerprints matching --jump
-  --socks-port PORT        Local SOCKS5 port (default: 19080)
-  --http-port PORT         Optional local HTTP bridge port (empty = skip bridge)
+  --socks-port PORT        Local SOCKS5 port (default: 8090)
+  --http-port PORT         Optional local HTTP bridge port (e.g. 8118; empty = skip bridge)
   --log-level LEVEL        Bridge log level: warn|error|fatal (default: warn)
   --config-dir DIR         Config directory (default: ~/.config/macos-tunnel)
   --install                Install and start launchd jobs after writing config
@@ -164,13 +164,13 @@ if [[ -n $ssh_jump ]]; then
     fi
 fi
 
-prompt socks_port "Local SOCKS5 port" "19080"
+prompt socks_port "Local SOCKS5 port" "8090"
 if ! [[ $socks_port =~ ^[1-9][0-9]{0,4}$ ]] || (( socks_port > 65535 )); then
     fail "Set SOCKS_PORT to a port from 1 to 65535."
 fi
 
 if (( ! non_interactive && ! http_port_set )); then
-    prompt http_port "Local HTTP proxy port (optional, Enter to skip HTTP bridge)" ""
+    prompt http_port "Local HTTP proxy port (optional, e.g. 8118, Enter to skip)" ""
 fi
 if [[ -n $http_port ]]; then
     if ! [[ $http_port =~ ^[1-9][0-9]{0,4}$ ]] || (( http_port > 65535 )) || [[ $http_port == "$socks_port" ]]; then

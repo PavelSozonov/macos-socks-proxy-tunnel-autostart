@@ -60,7 +60,7 @@
   <rect x="32" y="216" width="304" height="62" rx="10" fill="#102a1a" stroke="#3fb950" stroke-width="1.25"/>
   <text x="48" y="240" class="sans watchdog-title">Watchdog</text>
   <text x="320" y="240" text-anchor="end" class="sans card-sub">launchd · KeepAlive</text>
-  <text x="48" y="261" class="mono card-sub">curl SOCKS5 every 3s → auto-restart</text>
+  <text x="48" y="261" class="mono card-sub">curl SOCKS5 every 2s → auto-restart</text>
 
   <!-- SSH Server -->
   <rect x="622" y="76" width="118" height="90" rx="10" fill="#231934" stroke="#a371f7" stroke-width="1.5"/>
@@ -75,7 +75,7 @@
 
   <!-- Resilience Notes Card -->
   <rect x="584" y="216" width="280" height="62" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.25"/>
-  <text x="600" y="240" class="sans card-sub">• AC: 3s probe (~35s worst-case recovery)</text>
+  <text x="600" y="240" class="sans card-sub">• AC: 2s probe (~15s worst-case recovery)</text>
   <text x="600" y="260" class="sans card-sub">• Battery: 60s idle · fallback URL check</text>
 
   <!-- Arrows -->
@@ -93,7 +93,7 @@
 
   <!-- Watchdog -> SSH Tunnel -->
   <path d="M 336 247 L 455 247 Q 465 247 465 237 L 465 192" fill="none" stroke="#3fb950" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-green)"/>
-  <text x="404" y="265" text-anchor="middle" class="sans edge-label">3 fails → kickstart -k</text>
+  <text x="404" y="265" text-anchor="middle" class="sans edge-label">2 fails → kickstart -k</text>
 
   <!-- SSH Tunnel -> SSH Server -->
   <line x1="548" y1="121" x2="616" y2="121" stroke="#58a6ff" stroke-width="2" marker-end="url(#arrow-blue)"/>

@@ -607,6 +607,96 @@ class Profiles(unittest.TestCase):
                 self.assertIn("make setup", res.stderr)
                 self.assertIn("TUNNEL=<name>", res.stderr)
 
+    def test_profile_defaults_for_ports_and_ac_watchdog(self):
+        (self.home / "defaults.conf").write_text(
+            "SSH_USER=tunnel\nSSH_SERVER=ssh.example.test\n"
+        )
+        self.install("tunnel", "defaults")
+        tunnel_job = self.jobs()["macos-tunnel.tunnel.defaults"]
+        self.assertEqual(tunnel_job["port"], "8090")
+        applied = Path(tunnel_job["command"][0]).read_text().splitlines()
+        for expected in (
+            "LISTEN_PORT=8090",
+            "SOCKS_PORT=8090",
+            "WATCHDOG_INTERVAL=2",
+            "WATCHDOG_INTERVAL_BATTERY=60",
+            "WATCHDOG_FAILURES=2",
+            "WATCHDOG_TIMEOUT=4",
+            "WATCHDOG_URL=http://www.google.com/generate_204",
+            "WATCHDOG_FALLBACK_URL=https://www.cloudflare.com/cdn-cgi/trace",
+        ):
+            self.assertIn(expected, applied)
+
+        (self.home / "defaults-http.conf").write_text("# use default ports\n")
+        self.install("bridge", "defaults-http")
+        bridge_job = self.jobs()["macos-tunnel.bridge.defaults-http"]
+        self.assertEqual(bridge_job["port"], "8118")
+        subprocess.run(bridge_job["command"], cwd=ROOT, env=self.env, check=True, timeout=5)
+        rendered = (self.home / "last-bridge.yml").read_text()
+        self.assertIn("addr: 127.0.0.1:8118", rendered)
+        self.assertIn("addr: 127.0.0.1:8090", rendered)
+
+    def test_watchdog_default_failure_threshold_is_two(self):
+        self.install("tunnel", "first")
+        self.watchdog("first", 1, FAIL_PROBES="all")
+        self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 0)
+        self.watchdog("first", 2, FAIL_PROBES="all")
+        self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 1)
+
+    def test_setup_profile_defaults_to_8090_and_keeps_http_bridge_optional(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        non_interactive = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "default-ni",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--no-install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(non_interactive.returncode, 0, non_interactive.stdout + non_interactive.stderr)
+        ni_cfg = (self.home / ".config/macos-tunnel/default-ni.conf").read_text()
+        self.assertIn("SOCKS_PORT=8090\n", ni_cfg)
+        self.assertNotIn("GOST_HTTP_PORT=", ni_cfg)
+
+        answers = "\n".join(
+            [
+                "default-int",
+                "tunnel",
+                "ssh.example.test",
+                "",
+                "",
+                "",
+                "",
+                "n",
+            ]
+        ) + "\n"
+        interactive = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input=answers,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(interactive.returncode, 0, interactive.stdout + interactive.stderr)
+        self.assertIn("Local SOCKS5 port [8090]:", interactive.stdout)
+        int_cfg = (self.home / ".config/macos-tunnel/default-int.conf").read_text()
+        self.assertIn("SOCKS_PORT=8090\n", int_cfg)
+        self.assertNotIn("GOST_HTTP_PORT=", int_cfg)
+        self.assertEqual(self.jobs(), {})
+
 
 if __name__ == "__main__":
     unittest.main()
