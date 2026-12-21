@@ -10,7 +10,7 @@
 # is read, so the launchd service would restart it every 5 seconds forever
 # while port 8118 stays closed.  `gost -V` trips the same init, so it is a
 # cheap and exact test.  Fixed upstream in go-m1cpu 0.2.1, shipped in gost
-# nightly builds since 2026-09-13; see README "gost crashes on M5 Pro / M5 Max".
+# nightly builds since 2026-09-13; see docs/troubleshooting.md.
 
 find_gost() {
     command -v gost 2>/dev/null && return
@@ -53,7 +53,7 @@ if ! "$GOST_PATH" -V >/dev/null 2>&1; then
        /opt/homebrew/bin/gost -V      # must print the version, not crash
 
    Newer nightlies: https://github.com/go-gost/gost/releases (darwin_arm64).
-   Then run make again. See README, "gost crashes on M5 Pro / M5 Max".
+   Then run make again. See docs/troubleshooting.md for details.
 
 MSG
     exit 1

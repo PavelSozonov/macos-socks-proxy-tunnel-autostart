@@ -222,6 +222,9 @@ elif (( ! non_interactive )); then
 fi
 
 if (( do_install )); then
+    if [[ -n $http_port ]]; then
+        bash "$script_dir/check-gost.sh" >/dev/null
+    fi
     make -C "$repo_dir" install-tunnel   TUNNEL="$name" CONFIG="$config_file"
     make -C "$repo_dir" install-watchdog TUNNEL="$name"
     make -C "$repo_dir" install-log-cap  TUNNEL="$name"

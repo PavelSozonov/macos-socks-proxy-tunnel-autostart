@@ -25,7 +25,7 @@ Use a separate key for this account, with no passphrase (launchd cannot type one
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519_tunnel -C "socks-tunnel"
 ```
 
-Point the installer at it in `.env`:
+Point your profile config (or `make setup`) at it in `~/.config/macos-tunnel/<name>.conf`:
 
 ```
 SSH_USER=tunnel
@@ -87,7 +87,7 @@ curl --socks5-hostname 127.0.0.1:1080 https://ifconfig.me   # prints the server'
 kill %1
 ```
 
-Then install the tunnel as usual: `make install`.
+Then install the tunnel as usual with `make setup` (or `make install-tunnel TUNNEL=<name> CONFIG=~/.config/macos-tunnel/<name>.conf`).
 
 ## What this does not protect against
 

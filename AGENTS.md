@@ -31,7 +31,7 @@ attribution trailers. Use placeholders instead of personal configuration.
   service is not loaded.
 - Keep the documented AC and battery timing choices, failure threshold,
   timeout and reconnect pause consistent. Their measured recovery and
-  false-restart trade-offs are documented in the README.
+  false-restart trade-offs are documented in [docs/architecture.md](docs/architecture.md).
 - Keep bridge logging at the documented warning level, with successful
   requests omitted. Avoid retaining browsing destinations unnecessarily.
 - Cap logs by truncating them in place, preserving the open-file behavior
