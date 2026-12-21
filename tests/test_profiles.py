@@ -409,6 +409,130 @@ class Profiles(unittest.TestCase):
         )
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
+    def test_setup_profile_interactive_creates_config_scans_jump_and_installs(self):
+        answers = "\n".join(
+            [
+                "node-a",
+                "com.example.net",
+                "tunnel",
+                "ssh.example.test",
+                "~/.ssh/id_ed25519",
+                "u1@hop1.example.test,u2@hop2.example.test",
+                "y",
+                "19085",
+                "19185",
+                "y",
+            ]
+        ) + "\n"
+        result = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input=answers,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cfg = self.home / ".config/macos-tunnel/node-a.conf"
+        self.assertTrue(cfg.exists())
+        self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
+        text = cfg.read_text()
+        self.assertIn("LABEL_PREFIX=com.example.net", text)
+        self.assertIn("SSH_JUMP_HOST_KEY_SHA256=SHA256:fphop1,SHA256:fphop2", text)
+        jobs = self.jobs()
+        for label in (
+            "com.example.net.tunnel.node-a",
+            "com.example.net.tunnel.node-a.watchdog",
+            "com.example.net.tunnel.node-a.log-cap",
+            "com.example.net.bridge.http-node-a",
+            "com.example.net.bridge.http-node-a.log-cap",
+        ):
+            self.assertIn(label, jobs)
+
+    def test_setup_profile_noninteractive_flags_and_security_guards(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        # Rejects --jump without --jump-fp in --non-interactive mode.
+        missing_fp = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "node-b",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--jump",
+                "u1@hop1.example.test",
+                "--socks-port",
+                "19086",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(missing_fp.returncode, 0)
+        self.assertIn("--jump-fp", missing_fp.stderr)
+
+        # Succeeds with explicit flags and installs tunnel + bridge.
+        ok = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "node-b",
+                "--label-prefix",
+                "com.example.net",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "19086",
+                "--http-port",
+                "19186",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("com.example.net.tunnel.node-b", self.jobs())
+        self.assertIn("com.example.net.bridge.http-node-b", self.jobs())
+
+        # Rejects overwrite without --force.
+        dup = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "node-b",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "19086",
+                "--no-install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(dup.returncode, 0)
+        self.assertIn("--force", dup.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

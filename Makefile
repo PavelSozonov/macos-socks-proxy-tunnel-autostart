@@ -6,7 +6,7 @@ DOMAIN := gui/$(shell id -u)
 SERVICES := tunnel-proxy gost-proxy tunnel-watchdog log-cap
 
 .DEFAULT_GOAL := help
-.PHONY: help check-gost install install-tunnel install-http-proxy install-watchdog install-log-cap \
+.PHONY: help check-gost setup install install-tunnel install-http-proxy install-watchdog install-log-cap \
         uninstall uninstall-tunnel uninstall-http-proxy uninstall-watchdog uninstall-log-cap \
         status logs restart check status-all reconnect-all check-all lint
 
@@ -96,6 +96,9 @@ check: ## Run the health check through the SOCKS proxy once
 	@. ./.env 2>/dev/null; curl --socks5-hostname 127.0.0.1:$${SOCKS_PORT:-8090} -m $${WATCHDOG_TIMEOUT:-8} -fsS -o /dev/null $${WATCHDOG_URL:-http://www.google.com/generate_204} && echo "tunnel OK"
 
 endif
+
+setup: ## Interactive wizard to create a profile config and install its launchd jobs
+	@bash scripts/setup-profile.sh
 
 status-all: ## Show state of all installed named profiles
 	@bash scripts/profile-all.sh status
