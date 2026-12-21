@@ -44,10 +44,10 @@ less often on that link.
 newer version appears there.**
 
 **What is in the repo now.** gost 3.3.0 crashes at startup on Apple M5 Pro /
-M5 Max (go-m1cpu 0.1.6, see README "gost crashes on M5 Pro / M5 Max"). The
+M5 Max (go-m1cpu 0.1.6, see `docs/troubleshooting.md`). The
 workaround is a nightly build installed by hand in place of the Homebrew one.
 `scripts/check-gost.sh` runs `gost -V` before installing and prints the nightly
-instructions when it crashes; the README section repeats them.
+instructions when it crashes; `docs/troubleshooting.md` repeats them.
 
 **When a release newer than 3.3.0 lands in Homebrew:**
 
@@ -58,7 +58,7 @@ instructions when it crashes; the README section repeats them.
 2. Keep the `gost -V` check in `scripts/check-gost.sh` — it is cheap and would
    catch the next crash-at-init — but replace the nightly instructions in its
    crash message with a plain "run brew upgrade gost, then retry".
-3. Drop the README subsection "gost crashes on M5 Pro / M5 Max", or shrink it
+3. Drop the `docs/troubleshooting.md` subsection on M5 Pro / M5 Max, or shrink it
    to one line saying the bug was in 3.3.0 and is fixed from the new version
    on, so people who pinned the nightly know to switch back with
    `rm /opt/homebrew/bin/gost && brew install gost`.
@@ -70,9 +70,9 @@ instructions when it crashes; the README section repeats them.
 **Status: planned.**
 
 **Why.** There are no tags or releases today: an installed copy is whatever
-`main` was checked out when `make install` ran, and nothing on the Mac says
-which one. A bug report cannot name a version, and an update has nothing to
-compare against.
+`main` was checked out when `make setup` / `make install-*` ran, and nothing on
+the Mac says which one. A bug report cannot name a version, and an update has
+nothing to compare against.
 
 **What.**
 
@@ -80,37 +80,37 @@ compare against.
   `main`; the first tag marks the current behaviour as `v1.0.0`.
 - A `VERSION` file in the repo, kept equal to the latest tag; a CI check fails
   a release tag that does not match it.
-- The installers write the version into the generated `~/scripts/*.sh` and
-  into a small `~/scripts/tunnel-version` file; `make version` (and
-  `--version` on the scripts that take arguments) prints the repo version and
-  the installed one, so a mismatch is visible.
+- The installers write the version into the generated profile runtime under
+  `~/Library/Application Support/macos-tunnel/` and a small `tunnel-version`
+  file; `make version` (and `--version` on the scripts that take arguments)
+  prints the repo version and the installed one, so a mismatch is visible.
 - `CHANGELOG.md` in the Keep a Changelog format; every release section lists
-  user-visible changes and anything that needs a manual step (a new `.env`
+  user-visible changes and anything that needs a manual step (a new profile
   variable, a new Homebrew dependency).
 
 ## `make update`: update an installed copy to the latest release
 
 **Status: planned, after versioning.**
 
-**Why.** Updating today means `git pull` and re-running the right `make
-install-*` targets by hand, and remembering which parts were installed. A
-partly applied update can leave the tunnel down.
+**Why.** Updating today means `git pull` and re-running `make restart` across
+installed profiles by hand. A partly applied update can leave a tunnel down.
 
 **What.**
 
 1. `make update` fetches tags, finds the latest release newer than the
-   installed version (from `~/scripts/tunnel-version`) and stops with a
-   message if there is none or the working tree has local changes.
-2. It checks out that tag and re-runs the installers only for the services
+   installed version and stops with a message if there is none or the working
+   tree has local changes.
+2. It checks out that tag and re-runs `make restart` only for the profiles
    that are installed now (as `make status` sees them), so it never adds a
    part the user did not choose.
-3. `.env`, the SSH key and the server account are left as they are; new
-   `.env` variables come with defaults and are listed from `CHANGELOG.md`.
-4. Before touching anything it copies the current `~/scripts/*.sh` and the
+3. `~/.config/macos-tunnel/*.conf`, the SSH key and the server account are left
+   as they are; new profile variables come with defaults and are listed from
+   `CHANGELOG.md`.
+4. Before touching anything it copies the current applied profile snapshots and
    `~/Library/LaunchAgents/*.plist` of this repo to a backup directory.
-   After reinstalling it runs the same check as `make check`; if the tunnel
-   does not pass within the watchdog window it restores the backup, reloads
-   the LaunchAgents, checks out the previous tag and reports the failure.
+   After reinstalling it runs `make check`; if a tunnel does not pass within the
+   watchdog window it restores the backup, reloads the LaunchAgents, checks out
+   the previous tag and reports the failure.
 5. `make update TAG=vX.Y.Z` pins a specific release (also the way to roll
    back on purpose).
 
