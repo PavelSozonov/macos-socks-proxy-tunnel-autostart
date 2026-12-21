@@ -15,7 +15,6 @@
 # CI, dependency updates and this file
 /.github/ @PavelSozonov
 
-# Installers that run with the owner's privileges, and the env template
+# Installers that run with the owner's privileges
 /scripts/ @PavelSozonov
 /Makefile @PavelSozonov
-/env.example @PavelSozonov

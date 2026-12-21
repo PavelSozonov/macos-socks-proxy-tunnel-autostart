@@ -534,6 +534,46 @@ class Profiles(unittest.TestCase):
         self.assertNotEqual(dup.returncode, 0)
         self.assertIn("--force", dup.stderr)
 
+    def test_makefile_unnamed_targets_delegate_or_show_profile_hint(self):
+        empty_status = subprocess.run(
+            ["make", "status"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(empty_status.returncode, 0, empty_status.stdout + empty_status.stderr)
+        self.assertIn("No named profiles installed", empty_status.stdout)
+
+        self.install("tunnel", "first")
+        self.install("bridge", "web")
+
+        status = subprocess.run(
+            ["make", "status"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(status.returncode, 0, status.stdout + status.stderr)
+        self.assertIn("macos-tunnel.tunnel.first loaded", status.stdout)
+        self.assertIn("macos-tunnel.bridge.web loaded", status.stdout)
+
+        reconnect = subprocess.run(
+            ["make", "reconnect"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(reconnect.returncode, 0, reconnect.stdout + reconnect.stderr)
+        self.assertIn("kickstart macos-tunnel.tunnel.first", self.actions())
+        self.assertNotIn("kickstart macos-tunnel.bridge.web", self.actions())
+
+        check = subprocess.run(
+            ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+        )
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("macos-tunnel.tunnel.first: end-to-end check passed", check.stdout)
+        self.assertIn("macos-tunnel.bridge.web: end-to-end check passed", check.stdout)
+
+        for target in ("install", "uninstall", "install-tunnel", "uninstall-tunnel", "logs", "restart"):
+            with self.subTest(target=target):
+                res = subprocess.run(
+                    ["make", target], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("make setup", res.stderr)
+                self.assertIn("TUNNEL=<name>", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

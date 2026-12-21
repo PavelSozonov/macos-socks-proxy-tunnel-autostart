@@ -1,17 +1,34 @@
-# Convenience wrapper around the install/uninstall scripts.
+# Convenience wrapper around the profile management scripts.
 # Run `make` or `make help` to list targets.
 
 SHELL := /bin/bash
-DOMAIN := gui/$(shell id -u)
-SERVICES := tunnel-proxy gost-proxy tunnel-watchdog log-cap
 
 .DEFAULT_GOAL := help
-.PHONY: help check-gost setup install install-tunnel install-http-proxy install-watchdog install-log-cap \
-        uninstall uninstall-tunnel uninstall-http-proxy uninstall-watchdog uninstall-log-cap \
-        status logs restart check status-all reconnect-all check-all lint
+.PHONY: help check-gost setup status-all reconnect-all check-all lint \
+        install uninstall install-tunnel install-http-proxy install-watchdog install-log-cap \
+        uninstall-tunnel uninstall-http-proxy uninstall-watchdog uninstall-log-cap \
+        status logs restart reconnect check
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+
+check-gost: ## Verify that gost is installed and starts (brew install gost)
+	@bash scripts/check-gost.sh >/dev/null
+
+setup: ## Interactive wizard to create a profile config and install its launchd jobs
+	@bash scripts/setup-profile.sh
+
+status-all: ## Show state of all installed profiles
+	@bash scripts/profile-all.sh status
+
+reconnect-all: ## Reconnect all installed tunnels
+	@bash scripts/profile-all.sh reconnect
+
+check-all: ## Run end-to-end health checks for all installed profiles
+	@bash scripts/profile-all.sh check
+
+lint: ## Run the same checks as CI (pre-commit: whitespace, YAML, shellcheck, gitleaks)
+	@pre-commit run --all-files
 
 ifneq ($(strip $(TUNNEL)$(BRIDGE)),)
 ifneq ($(strip $(TUNNEL)),)
@@ -26,7 +43,6 @@ PROFILE_NAME := $(BRIDGE)
 endif
 export PROFILE_KIND PROFILE_NAME CONFIG
 profile = bash scripts/profile.sh $(1) "$$PROFILE_KIND" "$$PROFILE_NAME" "$$CONFIG"
-.PHONY: reconnect
 
 install uninstall:
 	@echo "Use a component-specific install or uninstall target for a named profile." >&2; exit 1
@@ -43,71 +59,51 @@ install-watchdog uninstall-watchdog install-log-cap uninstall-log-cap status log
 	@$(call profile,$@)
 
 else
-install: check-gost install-tunnel install-http-proxy install-watchdog install-log-cap ## Install everything (tunnel, HTTP proxy, watchdog, log cap)
+PROFILE_HINT := Use 'make setup' or specify TUNNEL=<name> / BRIDGE=<name> (run 'make help' for details).
 
-# Checked before anything is installed, so a missing or crashing gost never
-# leaves a half-installed setup (tunnel present, HTTP bridge and watchdog absent).
-check-gost: ## Verify that gost is installed and starts (brew install gost)
-	@bash scripts/check-gost.sh >/dev/null
-
-install-tunnel: ## Install SSH SOCKS tunnel
-	@bash scripts/install-tunnel.sh
-
-install-http-proxy: check-gost ## Install the HTTP proxy (gost HTTP-to-SOCKS bridge; requires: brew install gost)
-	@bash scripts/install-http-proxy.sh
-
-install-watchdog: ## Install tunnel watchdog
-	@bash scripts/install-watchdog.sh
-
-install-log-cap: ## Install the log size cap (keeps service logs under LOG_CAP_BYTES)
-	@bash scripts/install-log-cap.sh
-
-uninstall: uninstall-log-cap uninstall-watchdog uninstall-http-proxy uninstall-tunnel ## Uninstall everything
-
-uninstall-tunnel: ## Uninstall SSH SOCKS tunnel
-	@bash scripts/uninstall-tunnel.sh
-
-uninstall-http-proxy: ## Uninstall the HTTP proxy (gost)
-	@bash scripts/uninstall-http-proxy.sh
-
-uninstall-watchdog: ## Uninstall tunnel watchdog
-	@bash scripts/uninstall-watchdog.sh
-
-uninstall-log-cap: ## Uninstall the log size cap
-	@bash scripts/uninstall-log-cap.sh
-
-status: ## Show state of all services
-	@for s in $(SERVICES); do \
-		if launchctl print $(DOMAIN)/$$s >/dev/null 2>&1; then \
-			pid=$$(launchctl print $(DOMAIN)/$$s | awk '/^\tpid =/{print $$3}'); \
-			printf "  %-16s loaded%s\n" "$$s" "$${pid:+, pid $$pid}"; \
-		else \
-			printf "  %-16s not installed\n" "$$s"; \
-		fi; \
-	done
-
-logs: ## Tail logs of all installed services
-	@tail -f $(foreach s,$(SERVICES),$(wildcard $(HOME)/scripts/$(s).log))
-
-restart: ## Restart the SSH tunnel now
-	@launchctl kickstart -k $(DOMAIN)/tunnel-proxy && echo "tunnel-proxy restarted"
-
-check: ## Run the health check through the SOCKS proxy once
-	@. ./.env 2>/dev/null; curl --socks5-hostname 127.0.0.1:$${SOCKS_PORT:-8090} -m $${WATCHDOG_TIMEOUT:-8} -fsS -o /dev/null $${WATCHDOG_URL:-http://www.google.com/generate_204} && echo "tunnel OK"
-
-endif
-
-setup: ## Interactive wizard to create a profile config and install its launchd jobs
-	@bash scripts/setup-profile.sh
-
-status-all: ## Show state of all installed named profiles
+status: ## Show state of all profiles (or pass TUNNEL=<name> / BRIDGE=<name>)
 	@bash scripts/profile-all.sh status
 
-reconnect-all: ## Reconnect all installed named tunnels
-	@bash scripts/profile-all.sh reconnect
-
-check-all: ## Run end-to-end health checks for all installed named profiles
+check: ## Run end-to-end health checks for all profiles (or pass TUNNEL=<name> / BRIDGE=<name>)
 	@bash scripts/profile-all.sh check
 
-lint: ## Run the same checks as CI (pre-commit: whitespace, file endings, shellcheck)
-	@pre-commit run --all-files
+reconnect: ## Reconnect all tunnels (or pass TUNNEL=<name>)
+	@bash scripts/profile-all.sh reconnect
+
+install: ## Guided setup hint (use 'make setup' or install-* with TUNNEL=/BRIDGE=)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+uninstall: ## Uninstall hint (use uninstall-* with TUNNEL=<name> / BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+install-tunnel: ## Install SSH SOCKS tunnel (requires TUNNEL=<name> CONFIG=<path>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+install-http-proxy: ## Install gost HTTP bridge (requires BRIDGE=<name> CONFIG=<path>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+install-watchdog: ## Install tunnel watchdog (requires TUNNEL=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+install-log-cap: ## Install log size cap (requires TUNNEL=<name> or BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+uninstall-tunnel: ## Uninstall SSH SOCKS tunnel and its auxiliary jobs (requires TUNNEL=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+uninstall-http-proxy: ## Uninstall gost HTTP bridge and its log cap (requires BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+uninstall-watchdog: ## Uninstall tunnel watchdog (requires TUNNEL=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+uninstall-log-cap: ## Uninstall log size cap (requires TUNNEL=<name> or BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+logs: ## Tail service log (requires TUNNEL=<name> or BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+restart: ## Apply config edits and restart with rollback (requires TUNNEL=<name> or BRIDGE=<name>)
+	@echo "$(PROFILE_HINT)" >&2; exit 1
+
+endif
