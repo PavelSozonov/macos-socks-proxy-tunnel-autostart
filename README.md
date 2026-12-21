@@ -35,7 +35,7 @@ make setup
 
 **Check if your tunnels are alive:** run **`make check`** — it sends real traffic through every installed SOCKS5 and HTTP proxy (`exit 0` means all tunnels are passing traffic). Use **`make status`** to see whether `launchd` agents are loaded (`loaded` only confirms the PID exists, not that traffic is flowing).
 
-**Safe to re-run `make setup`:** it lists existing profiles up front, defaults to the next free port for new profiles (or current settings for an existing one), previews the exact plan, and makes zero changes until you confirm (or pass `--dry-run` for a read-only preview).
+**Safe to re-run `make setup`:** it lists existing profiles up front, defaults to the next free port for new profiles (or current settings for an existing one), previews the exact plan, and makes zero changes until you confirm (or run `bash scripts/setup-profile.sh --dry-run` for a read-only preview).
 
 | Command | Action |
 |---------|--------|

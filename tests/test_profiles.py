@@ -595,8 +595,8 @@ class Profiles(unittest.TestCase):
             ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
         )
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertIn("macos-tunnel.tunnel.first: end-to-end check passed", check.stdout)
-        self.assertIn("macos-tunnel.bridge.web: end-to-end check passed", check.stdout)
+        self.assertIn("macos-tunnel.tunnel.first: end-to-end check passed (127.0.0.1:19080)", check.stdout)
+        self.assertIn("macos-tunnel.bridge.web: end-to-end check passed (127.0.0.1:19180)", check.stdout)
 
         for target in ("install", "uninstall", "install-tunnel", "uninstall-tunnel", "logs", "restart"):
             with self.subTest(target=target):
@@ -889,6 +889,22 @@ class Profiles(unittest.TestCase):
         self.assertFalse((self.home / ".config/macos-tunnel/never-created.conf").exists())
         self.assertEqual(self.jobs(), before_jobs)
 
+        # EOF (Ctrl+D) at the final [Y/n] confirmation must fail closed with 0 changes.
+        eof_abort = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["eof-node", "tunnel", "ssh.example.test", "", "", "", ""]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(eof_abort.returncode, 0)
+        self.assertIn("Aborted. No files or services were changed.", eof_abort.stderr)
+        self.assertFalse((self.home / ".config/macos-tunnel/eof-node.conf").exists())
+        self.assertEqual(self.jobs(), before_jobs)
+        self.assertEqual(self.actions(), before_actions)
+
     def test_setup_profile_interactive_smart_defaults_for_new_and_existing_profiles(self):
         script = str(ROOT / "scripts/setup-profile.sh")
         # Seed an existing profile on 8090/8118 with SSH_JUMP and pinned fingerprint.
@@ -980,6 +996,41 @@ class Profiles(unittest.TestCase):
         self.assertEqual(eu_cfg.read_text(), eu_before)
         self.assertIn("macos-tunnel.tunnel.eu-1", self.jobs())
         self.assertIn("macos-tunnel.bridge.http-eu-1", self.jobs())
+
+        # 3) Changing SSH_JUMP on existing eu-1 must NOT reuse the old fingerprint:
+        # it must rescan, abort cleanly on 'n', and write the new fingerprint on 'y'.
+        reject_new_jump = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["eu-1", "", "", "", "u2@hop2.example.test", "n"]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(reject_new_jump.returncode, 0)
+        self.assertIn("Scanning ED25519 host keys for SSH_JUMP hops...", reject_new_jump.stdout)
+        self.assertIn("SHA256:fphop2", reject_new_jump.stdout)
+        self.assertIn("jump host fingerprints not confirmed", reject_new_jump.stderr)
+        self.assertEqual(eu_cfg.read_text(), eu_before)
+
+        accept_new_jump = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["eu-1", "", "", "", "u2@hop2.example.test", "y", "", "", "y"]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(
+            accept_new_jump.returncode, 0, accept_new_jump.stdout + accept_new_jump.stderr
+        )
+        self.assertIn("Scanning ED25519 host keys for SSH_JUMP hops...", accept_new_jump.stdout)
+        eu_after = eu_cfg.read_text()
+        self.assertIn("SSH_JUMP=u2@hop2.example.test\n", eu_after)
+        self.assertIn("SSH_JUMP_HOST_KEY_SHA256=SHA256:fphop2\n", eu_after)
+        self.assertNotIn("SHA256:fixture", eu_after)
 
 
 if __name__ == "__main__":

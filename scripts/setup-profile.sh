@@ -98,9 +98,13 @@ done
 used_ports=""
 existing_summary=""
 
+is_valid_port() {
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
 add_used_port() {
     local p="$1"
-    if [[ $p =~ ^[1-9][0-9]{0,4}$ ]] && (( p <= 65535 )) && [[ " $used_ports " != *" $p "* ]]; then
+    if is_valid_port "$p" && [[ " $used_ports " != *" $p "* ]]; then
         used_ports="${used_ports:+${used_ports} }${p}"
     fi
 }
@@ -169,6 +173,8 @@ scan_existing_profiles() {
         if [[ -z $hp && -f $app_support/bridge/http-$pname/applied.sh ]]; then
             hp=$(read_kv_from_file "$app_support/bridge/http-$pname/applied.sh" LISTEN_PORT)
         fi
+        is_valid_port "$sp" || sp=""
+        is_valid_port "$hp" || hp=""
         if [[ -n $sp && -n $hp ]]; then
             entry="$pname ($sp/$hp)"
         elif [[ -n $sp ]]; then
@@ -225,7 +231,9 @@ confirm() {
     local question="$1" default_yn="${2:-n}" hint="[y/N]" answer=""
     [[ $default_yn == y ]] && hint="[Y/n]"
     printf '%s %s: ' "$question" "$hint"
-    IFS= read -r answer || answer=""
+    if ! IFS= read -r answer && [[ -z $answer ]]; then
+        return 1
+    fi
     [[ -z $answer ]] && answer="$default_yn"
     [[ $answer =~ ^[Yy]$ ]]
 }
@@ -370,7 +378,7 @@ fi
 
 if (( ! non_interactive && ! http_port_set )); then
     if (( existing_config )) && [[ -n $existing_http_port ]]; then
-        prompt http_port "Local HTTP proxy port (optional, 'none' to disable)" "$existing_http_port"
+        prompt http_port "Local HTTP proxy port (optional, 'none' to skip)" "$existing_http_port"
         [[ $http_port == none ]] && http_port=""
     else
         suggested_http_port=$(next_free_port 8118 "$socks_port")
@@ -446,6 +454,9 @@ print_plan() {
     printf '\nPlan:\n'
     printf '  Config:   %s (%s)\n' "$config_action" "$config_file"
     printf '  Services: %s\n' "$services_summary"
+    if (( existing_config )) && [[ -n $existing_http_port && -z $http_port ]]; then
+        printf '  Note:     Any existing HTTP bridge stays loaded until removed via: make uninstall-http-proxy BRIDGE=http-%s\n' "$name"
+    fi
     printf '  Scope:    Other installed profiles will not be touched.\n'
 }
 
