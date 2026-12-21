@@ -281,6 +281,55 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("macos-tunnel.tunnel.second.watchdog", self.jobs())
         self.assertEqual({job["port"] for job in self.jobs().values()}, {"19080", "19081"})
 
+    def test_custom_label_prefix_install_status_log_cap_and_uninstall(self):
+        with (self.home / "web.conf").open("a") as out:
+            print("LABEL_PREFIX=com.example.net", file=out)
+        self.make("install-http-proxy", "bridge", "web", with_config=True)
+        self.assertIn("com.example.net.bridge.web", self.jobs())
+        self.assertNotIn("macos-tunnel.bridge.web", self.jobs())
+        self.make("install-log-cap", "bridge", "web")
+        self.assertIn("com.example.net.bridge.web.log-cap", self.jobs())
+        status = self.make("status", "bridge", "web").stdout
+        self.assertIn("com.example.net.bridge.web loaded", status)
+        self.assertIn("com.example.net.bridge.web.log-cap loaded", status)
+        self.make("reconnect", "bridge", "web")
+        self.make("uninstall-http-proxy", "bridge", "web")
+        self.assertEqual(self.jobs(), {})
+
+    def test_restart_migrates_existing_profile_to_new_label_prefix(self):
+        self.install("bridge", "web")
+        self.make("install-log-cap", "bridge", "web")
+        agents = self.home / "Library/LaunchAgents"
+        self.assertTrue((agents / "macos-tunnel.bridge.web.plist").exists())
+        self.assertTrue((agents / "macos-tunnel.bridge.web.log-cap.plist").exists())
+        with (self.home / "web.conf").open("a") as out:
+            print("LABEL_PREFIX=com.example.net", file=out)
+        self.make("restart", "bridge", "web")
+        self.assertIn("com.example.net.bridge.web", self.jobs())
+        self.assertIn("com.example.net.bridge.web.log-cap", self.jobs())
+        self.assertNotIn("macos-tunnel.bridge.web", self.jobs())
+        self.assertNotIn("macos-tunnel.bridge.web.log-cap", self.jobs())
+        self.assertFalse((agents / "macos-tunnel.bridge.web.plist").exists())
+        self.assertFalse((agents / "macos-tunnel.bridge.web.log-cap.plist").exists())
+        self.assertEqual(self.jobs()["com.example.net.bridge.web"]["port"], "19180")
+
+    def test_restart_label_prefix_migration_rolls_back_on_failed_listener(self):
+        self.install("bridge", "web")
+        with (self.home / "web.conf").open("a") as out:
+            print("LABEL_PREFIX=com.example.net", file=out)
+        self.make("restart", "bridge", "web", success=False, FAIL_READY_PORT="19180")
+        self.assertIn("macos-tunnel.bridge.web", self.jobs())
+        self.assertNotIn("com.example.net.bridge.web", self.jobs())
+
+    def test_invalid_label_prefix_is_rejected(self):
+        for bad in ("Com.Bad", "bad..prefix", "bad prefix", "-bad", "bad."):
+            with self.subTest(bad=bad):
+                (self.home / "web.conf").write_text(
+                    f"SOCKS_PORT=19081\nGOST_HTTP_PORT=19180\nLABEL_PREFIX={bad}\n"
+                )
+                self.make("install-http-proxy", "bridge", "web", with_config=True, success=False)
+                self.assertEqual(self.jobs(), {})
+
 
 if __name__ == "__main__":
     unittest.main()
