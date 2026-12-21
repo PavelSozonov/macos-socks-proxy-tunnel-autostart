@@ -36,11 +36,11 @@ Type `    printf 'Local SOCKS5 port [8090]: '; read -r _sp`
 Enter
 Type `    printf 'Local HTTP proxy port (optional, e.g. 8118, Enter to skip): '; read -r _hp`
 Enter
-Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
-Enter
-Type `    printf 'Install and start background services now? [Y/n]: '; read -r _ok`
+Type `    printf 'Apply and start services? [Y/n]: '; read -r _ok`
 Enter
 Type `    sleep 0.5`
+Enter
+Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
 Enter
 Type `    printf '\033[32m✓\033[0m Installed tunnel, watchdog, http-proxy, log-cap\n'`
 Enter

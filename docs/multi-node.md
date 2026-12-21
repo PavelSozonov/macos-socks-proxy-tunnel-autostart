@@ -54,7 +54,7 @@ bash scripts/setup-profile.sh --non-interactive \
   --install
 ```
 
-Run `bash scripts/setup-profile.sh --help` for all options (`--jump`, `--jump-fp`, `--log-level`, `--config-dir`, `--no-install`, `--force`).
+Run `bash scripts/setup-profile.sh --help` for all options (`--jump`, `--jump-fp`, `--log-level`, `--config-dir`, `--dry-run`, `--no-install`, `--force`).
 
 ## Fresh macOS Setup (Multiple Nodes)
 

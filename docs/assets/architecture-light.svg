@@ -75,8 +75,8 @@
 
   <!-- Resilience Notes Card -->
   <rect x="584" y="216" width="280" height="62" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.25"/>
-  <text x="600" y="240" class="sans card-sub">• AC: 2s probe (~15s worst-case recovery)</text>
-  <text x="600" y="260" class="sans card-sub">• Battery: 60s idle · fallback URL check</text>
+  <text x="600" y="240" class="sans card-sub">• Plugged in: 2s probe (~15s recovery)</text>
+  <text x="600" y="260" class="sans card-sub">• On battery: 60s idle · fallback URL</text>
 
   <!-- Arrows -->
   <!-- SOCKS5 Apps -> SSH Tunnel -->

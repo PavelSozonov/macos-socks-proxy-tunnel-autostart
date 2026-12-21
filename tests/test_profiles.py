@@ -645,6 +645,35 @@ class Profiles(unittest.TestCase):
 
     def test_setup_profile_defaults_to_8090_and_keeps_http_bridge_optional(self):
         script = str(ROOT / "scripts/setup-profile.sh")
+        answers = "\n".join(
+            [
+                "default-int",
+                "tunnel",
+                "ssh.example.test",
+                "",
+                "",
+                "",
+                "",
+                "y",
+            ]
+        ) + "\n"
+        interactive = subprocess.run(
+            ["bash", script, "--no-install"],
+            cwd=ROOT,
+            env=self.env,
+            input=answers,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(interactive.returncode, 0, interactive.stdout + interactive.stderr)
+        self.assertIn("Local SOCKS5 port [8090]:", interactive.stdout)
+        self.assertIn("Other installed profiles will not be touched.", interactive.stdout)
+        int_cfg = (self.home / ".config/macos-tunnel/default-int.conf").read_text()
+        self.assertIn("SOCKS_PORT=8090\n", int_cfg)
+        self.assertNotIn("GOST_HTTP_PORT=", int_cfg)
+        self.assertEqual(self.jobs(), {})
+
         non_interactive = subprocess.run(
             [
                 "bash",
@@ -668,34 +697,6 @@ class Profiles(unittest.TestCase):
         ni_cfg = (self.home / ".config/macos-tunnel/default-ni.conf").read_text()
         self.assertIn("SOCKS_PORT=8090\n", ni_cfg)
         self.assertNotIn("GOST_HTTP_PORT=", ni_cfg)
-
-        answers = "\n".join(
-            [
-                "default-int",
-                "tunnel",
-                "ssh.example.test",
-                "",
-                "",
-                "",
-                "",
-                "n",
-            ]
-        ) + "\n"
-        interactive = subprocess.run(
-            ["make", "setup"],
-            cwd=ROOT,
-            env=self.env,
-            input=answers,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        self.assertEqual(interactive.returncode, 0, interactive.stdout + interactive.stderr)
-        self.assertIn("Local SOCKS5 port [8090]:", interactive.stdout)
-        int_cfg = (self.home / ".config/macos-tunnel/default-int.conf").read_text()
-        self.assertIn("SOCKS_PORT=8090\n", int_cfg)
-        self.assertNotIn("GOST_HTTP_PORT=", int_cfg)
-        self.assertEqual(self.jobs(), {})
 
     def test_setup_profile_idempotent_rerun_with_same_values(self):
         script = str(ROOT / "scripts/setup-profile.sh")
@@ -784,6 +785,201 @@ class Profiles(unittest.TestCase):
 
         # Ensure no leftover temp files remain in config dir.
         self.assertEqual([p.name for p in cfg.parent.iterdir()], ["idem.conf"])
+
+    def test_setup_profile_dry_run_makes_zero_changes(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        res = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--dry-run",
+                "--name",
+                "preview-node",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "8090",
+                "--http-port",
+                "8118",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("Plan:", res.stdout)
+        self.assertIn("create", res.stdout)
+        self.assertIn("Other installed profiles will not be touched.", res.stdout)
+        self.assertIn("Dry run: no files or services were changed.", res.stdout)
+        self.assertFalse((self.home / ".config/macos-tunnel").exists())
+        self.assertEqual(self.jobs(), {})
+
+    def test_setup_profile_interactive_abort_makes_zero_changes(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        # Create and install an existing profile first.
+        ok = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "keep-me",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "8090",
+                "--http-port",
+                "8118",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        cfg = self.home / ".config/macos-tunnel/keep-me.conf"
+        before_cfg = cfg.read_text()
+        before_jobs = self.jobs()
+        before_actions = self.actions()
+
+        # Abort interactive update on final confirmation -> 0 disk or service changes.
+        abort_update = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(
+                ["keep-me", "tunnel", "other.example.test", "", "", "8095", "8120", "n"]
+            )
+            + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(abort_update.returncode, 0)
+        self.assertIn("Plan:", abort_update.stdout)
+        self.assertIn("update", abort_update.stdout)
+        self.assertIn("Aborted. No files or services were changed.", abort_update.stderr)
+        self.assertEqual(cfg.read_text(), before_cfg)
+        self.assertEqual(self.jobs(), before_jobs)
+        self.assertEqual(self.actions(), before_actions)
+
+        # Abort interactive creation of a brand-new profile -> config file is never created.
+        abort_new = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["never-created", "tunnel", "ssh.example.test", "", "", "", "", "n"])
+            + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(abort_new.returncode, 0)
+        self.assertIn("Aborted. No files or services were changed.", abort_new.stderr)
+        self.assertFalse((self.home / ".config/macos-tunnel/never-created.conf").exists())
+        self.assertEqual(self.jobs(), before_jobs)
+
+    def test_setup_profile_interactive_smart_defaults_for_new_and_existing_profiles(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        # Seed an existing profile on 8090/8118 with SSH_JUMP and pinned fingerprint.
+        seeded = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "eu-1",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--jump",
+                "relay@relay.example.test",
+                "--jump-fp",
+                "SHA256:fixture",
+                "--socks-port",
+                "8090",
+                "--http-port",
+                "8118",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
+        eu_cfg = self.home / ".config/macos-tunnel/eu-1.conf"
+        eu_before = eu_cfg.read_text()
+
+        # 1) New profile automatically sees existing profile banner and suggests next free ports 8091/8119.
+        new_node = subprocess.run(
+            ["bash", script, "--no-install"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["us-1", "tunnel", "us.example.test", "", "", "", "", "y"]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(new_node.returncode, 0, new_node.stdout + new_node.stderr)
+        self.assertIn("Existing profiles: eu-1 (8090/8118) — untouched unless selected.", new_node.stdout)
+        self.assertNotIn("ssh.example.test", new_node.stdout)
+        self.assertIn("Local SOCKS5 port [8091]:", new_node.stdout)
+        self.assertIn("e.g. 8119", new_node.stdout)
+        us_cfg = (self.home / ".config/macos-tunnel/us-1.conf").read_text()
+        self.assertIn("SOCKS_PORT=8091\n", us_cfg)
+        self.assertNotIn("GOST_HTTP_PORT=", us_cfg)
+
+        # 2) Interactive rerun on existing eu-1 pressing only Enter picks up all existing values,
+        # reuses SSH_JUMP_HOST_KEY_SHA256 without invoking ssh-keyscan during setup prompts,
+        # reports unchanged, and keeps jobs intact.
+        bad_keyscan_dir = self.home / "no-keyscan-bin"
+        bad_keyscan_dir.mkdir()
+        fail_keyscan = bad_keyscan_dir / "ssh-keyscan"
+        fail_keyscan.write_text("#!/bin/sh\necho 'unexpected ssh-keyscan call' >&2\nexit 99\n")
+        fail_keyscan.chmod(0o755)
+        no_keyscan_env = dict(self.env, PATH=f"{bad_keyscan_dir}:{self.env['PATH']}")
+
+        dry_rerun_eu = subprocess.run(
+            ["bash", script, "--dry-run"],
+            cwd=ROOT,
+            env=no_keyscan_env,
+            input="\n".join(["eu-1", "", "", "", "", "", ""]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(dry_rerun_eu.returncode, 0, dry_rerun_eu.stdout + dry_rerun_eu.stderr)
+        self.assertIn("unchanged", dry_rerun_eu.stdout)
+        self.assertNotIn("unexpected ssh-keyscan call", dry_rerun_eu.stderr)
+
+        rerun_eu = subprocess.run(
+            ["make", "setup"],
+            cwd=ROOT,
+            env=self.env,
+            input="\n".join(["eu-1", "", "", "", "", "", "", ""]) + "\n",
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(rerun_eu.returncode, 0, rerun_eu.stdout + rerun_eu.stderr)
+        self.assertIn("unchanged", rerun_eu.stdout)
+        self.assertIn("Config unchanged:", rerun_eu.stdout)
+        self.assertEqual(eu_cfg.read_text(), eu_before)
+        self.assertIn("macos-tunnel.tunnel.eu-1", self.jobs())
+        self.assertIn("macos-tunnel.bridge.http-eu-1", self.jobs())
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ check_profile() {
         return 1
     fi
     if probe "$WATCHDOG_URL" || probe "$WATCHDOG_FALLBACK_URL"; then
-        printf '%s: end-to-end check passed\n' "$label"
+        printf '%s: end-to-end check passed (127.0.0.1:%s)\n' "$label" "$LISTEN_PORT"
     else
         printf '%s: both end-to-end checks failed\n' "$label" >&2
         return 1
