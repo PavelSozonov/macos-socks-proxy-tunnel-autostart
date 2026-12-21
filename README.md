@@ -63,28 +63,78 @@ starting with `#`. Values are read as written, without shell expansion or
 quotes. Keep real hosts, usernames, key paths and local port assignments out
 of committed files.
 
-For example, the file `~/.config/macos-tunnel/sample.conf` can contain:
+For example, one combined file `~/.config/macos-tunnel/sample.conf` can configure
+both the SOCKS tunnel and its HTTP bridge (`TUNNEL` ignores `GOST_*` keys and
+`BRIDGE` ignores `SSH_*` keys; separate files are also supported):
 
 ```text
+LABEL_PREFIX=com.example.net
 SSH_USER=tunnel
 SSH_SERVER=ssh.example.test
-SOCKS_PORT=19080
-```
-
-A separate file `~/.config/macos-tunnel/sample-web.conf` can contain:
-
-```text
+SSH_KEY_FILE=~/.ssh/id_ed25519
 SOCKS_PORT=19080
 GOST_HTTP_PORT=19180
+GOST_LOG_LEVEL=warn
 ```
 
 ```bash
-make install-tunnel TUNNEL=sample CONFIG="$HOME/.config/macos-tunnel/sample.conf"
-make install-watchdog TUNNEL=sample
-make install-log-cap TUNNEL=sample
-make install-http-proxy BRIDGE=sample-web CONFIG="$HOME/.config/macos-tunnel/sample-web.conf"
-make install-log-cap BRIDGE=sample-web
+CFG="$HOME/.config/macos-tunnel/sample.conf"
+make install-tunnel     TUNNEL=sample      CONFIG="$CFG"
+make install-watchdog   TUNNEL=sample
+make install-log-cap    TUNNEL=sample
+make install-http-proxy BRIDGE=http-sample CONFIG="$CFG"
+make install-log-cap    BRIDGE=http-sample
 ```
+
+### Fresh macOS setup (multiple nodes)
+
+To bootstrap several independent tunnel + HTTP bridge pairs on a new Mac:
+
+1. **Install dependencies and SSH keys**:
+   ```bash
+   brew install gost
+   ```
+   Place your SSH private key in `~/.ssh/<key>` (`chmod 600`) and ensure every
+   destination server's host key is present in `~/.ssh/known_hosts`.
+2. **Clone this repository**:
+   ```bash
+   git clone https://github.com/PavelSozonov/macos-socks-proxy-tunnel-autostart.git ~/projects/macos-socks-proxy-tunnel-autostart
+   ```
+3. **Create one combined config per node** under `~/.config/macos-tunnel/` (`chmod 700` dir, `chmod 600` files), e.g. `node-a.conf` (`SOCKS_PORT=19080`, `GOST_HTTP_PORT=19180`) and `node-b.conf` (`SOCKS_PORT=19081`, `GOST_HTTP_PORT=19181`), optionally setting `LABEL_PREFIX` and single- or multi-hop `SSH_JUMP` + `SSH_JUMP_HOST_KEY_SHA256`.
+4. **Install all profiles**:
+   ```bash
+   REPO="$HOME/projects/macos-socks-proxy-tunnel-autostart"
+   for node in node-a node-b; do
+     CFG="$HOME/.config/macos-tunnel/$node.conf"
+     make -C "$REPO" install-tunnel     TUNNEL="$node"       CONFIG="$CFG"
+     make -C "$REPO" install-watchdog   TUNNEL="$node"
+     make -C "$REPO" install-log-cap    TUNNEL="$node"
+     make -C "$REPO" install-http-proxy BRIDGE="http-$node"  CONFIG="$CFG"
+     make -C "$REPO" install-log-cap    BRIDGE="http-$node"
+   done
+   ```
+5. **Verify and add a shell shortcut** (`~/.zshrc`):
+   ```bash
+   make -C ~/projects/macos-socks-proxy-tunnel-autostart status-all
+   make -C ~/projects/macos-socks-proxy-tunnel-autostart check-all
+   ```
+   ```zsh
+   tunnel-reset() {
+     local repo="$HOME/projects/macos-socks-proxy-tunnel-autostart"
+     if (( $# == 0 )); then
+       make -C "$repo" reconnect-all
+     else
+       local t rc=0
+       for t in "$@"; do
+         make -C "$repo" reconnect TUNNEL="$t" || rc=1
+       done
+       return "$rc"
+     fi
+   }
+   ```
+   All tunnels, HTTP bridges, watchdogs, and log caps start automatically at
+   login. To change settings later, edit `~/.config/macos-tunnel/<node>.conf`
+   and run `make -C "$REPO" restart TUNNEL=<node>` (or `BRIDGE=http-<node>`).
 
 An HTTP bridge can use any SOCKS listener on `127.0.0.1`, including an existing
 tunnel installed by the original commands. Several independent bridges can
