@@ -50,3 +50,14 @@ make status
 ```
 
 Do not bind another proxy (such as Privoxy) on the HTTP bridge port — it conflicts with `gost` and, with its default config, forwards traffic directly to the internet instead of through the SSH tunnel.
+
+## Removing Legacy Single-Tunnel LaunchAgents
+
+If you previously used the legacy `.env` single-tunnel setup before upgrading to named profiles, unload and remove the old unnamed services so their ports do not collide:
+
+```bash
+for s in tunnel-proxy gost-proxy tunnel-watchdog log-cap; do
+  launchctl bootout "gui/$(id -u)/$s" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/$s.plist"
+done
+```

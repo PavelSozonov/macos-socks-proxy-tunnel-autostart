@@ -26,6 +26,8 @@ args = sys.argv[1:]
 if name == "sleep":
     sys.exit(0)
 if name == "gost":
+    if os.getenv("FAIL_GOST") == "1":
+        sys.exit(139)
     if args[0] == "-C":
         (home / "last-bridge.yml").write_text(Path(args[1]).read_text())
     sys.exit(0)
@@ -533,6 +535,37 @@ class Profiles(unittest.TestCase):
         )
         self.assertNotEqual(dup.returncode, 0)
         self.assertIn("--force", dup.stderr)
+
+    def test_setup_profile_aborts_before_installing_tunnel_when_gost_fails(self):
+        script = str(ROOT / "scripts/setup-profile.sh")
+        failed = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "node-c",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "19087",
+                "--http-port",
+                "19187",
+                "--install",
+            ],
+            cwd=ROOT,
+            env=self.env | {"FAIL_GOST": "1"},
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("gost", failed.stderr)
+        self.assertEqual(self.jobs(), {})
+        agents = self.home / "Library/LaunchAgents"
+        self.assertEqual(list(agents.glob("*.plist")) if agents.exists() else [], [])
 
     def test_makefile_unnamed_targets_delegate_or_show_profile_hint(self):
         empty_status = subprocess.run(

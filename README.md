@@ -28,8 +28,8 @@ make setup
 
 `make setup` prompts for profile name, SSH host, optional jump host (with ED25519 fingerprint verification), and local ports, writes `~/.config/macos-tunnel/<name>.conf`, and installs the `launchd` services:
 
-- **SOCKS5 proxy:** `socks5://127.0.0.1:8090` *(or your chosen `SOCKS_PORT`)*
-- **HTTP proxy:** `http://127.0.0.1:8118` *(optional; forwards through SOCKS5)*
+- **SOCKS5 proxy:** `socks5://127.0.0.1:19080` *(default in `make setup`; or your chosen `SOCKS_PORT`, e.g. `8090`)*
+- **HTTP proxy:** `http://127.0.0.1:19180` *(optional `GOST_HTTP_PORT`, e.g. `8118`; forwards through SOCKS5)*
 
 ## Everyday Commands
 
@@ -59,8 +59,8 @@ Local listeners bind strictly to loopback (`127.0.0.1`). `ssh -D` carries SOCKS5
 <details>
 <summary>Configure Chrome/Firefox (SwitchyOmega) and Docker Desktop</summary>
 
-- **Browser (SwitchyOmega / Firefox):** set Protocol `SOCKS5`, Server `127.0.0.1`, Port `8090` (or your `SOCKS_PORT`), and optionally add auto-switch domain rules.
-- **Docker Desktop:** open **Settings → Resources → Proxies**, enable Manual proxy configuration, and set both Web Server (HTTP) and Secure Web Server (HTTPS) to `http://127.0.0.1:8118`.
+- **Browser (SwitchyOmega / Firefox):** set Protocol `SOCKS5`, Server `127.0.0.1`, Port `19080` (or your `SOCKS_PORT`), and optionally add auto-switch domain rules.
+- **Docker Desktop:** open **Settings → Resources → Proxies**, enable Manual proxy configuration, and set both Web Server (HTTP) and Secure Web Server (HTTPS) to `http://127.0.0.1:19180` (or your `GOST_HTTP_PORT`).
 
 </details>
 
