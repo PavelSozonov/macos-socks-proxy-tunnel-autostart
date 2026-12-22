@@ -644,10 +644,10 @@ class Profiles(unittest.TestCase):
         for expected in (
             "LISTEN_PORT=8090",
             "SOCKS_PORT=8090",
-            "WATCHDOG_INTERVAL=2",
+            "WATCHDOG_INTERVAL=3",
             "WATCHDOG_INTERVAL_BATTERY=60",
-            "WATCHDOG_FAILURES=2",
-            "WATCHDOG_TIMEOUT=4",
+            "WATCHDOG_FAILURES=3",
+            "WATCHDOG_TIMEOUT=6",
             "WATCHDOG_URL=http://www.google.com/generate_204",
             "WATCHDOG_FALLBACK_URL=https://www.cloudflare.com/cdn-cgi/trace",
         ):
@@ -662,11 +662,11 @@ class Profiles(unittest.TestCase):
         self.assertIn("addr: 127.0.0.1:8118", rendered)
         self.assertIn("addr: 127.0.0.1:8090", rendered)
 
-    def test_watchdog_default_failure_threshold_is_two(self):
+    def test_watchdog_default_failure_threshold_is_three(self):
         self.install("tunnel", "first")
-        self.watchdog("first", 1, FAIL_PROBES="all")
-        self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 0)
         self.watchdog("first", 2, FAIL_PROBES="all")
+        self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 0)
+        self.watchdog("first", 3, FAIL_PROBES="all")
         self.assertEqual(self.actions().count("kickstart macos-tunnel.tunnel.first"), 1)
 
     def test_setup_profile_defaults_to_8090_and_keeps_http_bridge_optional(self):
@@ -769,7 +769,7 @@ class Profiles(unittest.TestCase):
         # existing LABEL_PREFIX and custom WATCHDOG_*/LOG_CAP_* must be preserved and labels unchanged.
         cfg = self.home / ".config/macos-tunnel/idem.conf"
         with cfg.open("a") as out:
-            print("WATCHDOG_TIMEOUT=6", file=out)
+            print("WATCHDOG_TIMEOUT=8", file=out)
             print("LOG_CAP_INTERVAL=600", file=out)
         expected_cfg = cfg.read_text()
 
@@ -805,7 +805,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(cfg.read_text(), expected_cfg)
         self.assertEqual(set(self.jobs()), expected_labels)
         applied = Path(self.jobs()["com.example.net.tunnel.idem"]["command"][0]).read_text().splitlines()
-        self.assertIn("WATCHDOG_TIMEOUT=6", applied)
+        self.assertIn("WATCHDOG_TIMEOUT=8", applied)
         self.assertIn("LOG_CAP_INTERVAL=600", applied)
         self.assertEqual(self.jobs()["com.example.net.tunnel.idem.log-cap"]["interval"], 600)
 

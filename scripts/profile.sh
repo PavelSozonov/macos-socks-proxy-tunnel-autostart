@@ -63,7 +63,7 @@ load_applied_check_settings() {
     local line key val
     # Used by check_profile / probe sourced from profile-health.sh.
     # shellcheck disable=SC2034
-    LISTEN_PORT="" SOCKS_PORT="" WATCHDOG_TIMEOUT="4"
+    LISTEN_PORT="" SOCKS_PORT="" WATCHDOG_TIMEOUT="6"
     # shellcheck disable=SC2034
     WATCHDOG_URL="http://www.google.com/generate_204"
     # shellcheck disable=SC2034
