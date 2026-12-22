@@ -54,13 +54,13 @@ Type `    printf 'Wrote ~/.config/macos-tunnel/%s.conf\n' "$_n"`
 Enter
 Type `    printf 'macos-tunnel.tunnel.%s is listening on 127.0.0.1:%s\n' "$_n" "$_sp"`
 Enter
-Type `    printf '✓ %-10s  %-6s %-17s OK\n' "$_n" "SOCKS5" "(127.0.0.1:$_sp)"`
+Type `    printf '✓ %-10s  %-6s %-17s OK  (142 ms)\n' "$_n" "SOCKS5" "(127.0.0.1:$_sp)"`
 Enter
 Type `    sleep 0.3`
 Enter
 Type `    printf 'macos-tunnel.bridge.http-%s is listening on 127.0.0.1:%s\n' "$_n" "$_hp"`
 Enter
-Type `    printf '✓ %-10s  %-6s %-17s OK\n' "http-$_n" "HTTP" "(127.0.0.1:$_hp)"`
+Type `    printf '✓ %-10s  %-6s %-17s OK  (151 ms)\n' "http-$_n" "HTTP" "(127.0.0.1:$_hp)"`
 Enter
 Type `    ;;`
 Enter
@@ -74,9 +74,9 @@ Type `  check|check-all)`
 Enter
 Type `    sleep 0.4`
 Enter
-Type `    printf '✓ %-10s  %-6s %-17s OK\n' "eu-1" "SOCKS5" "(127.0.0.1:8090)"`
+Type `    printf '✓ %-10s  %-6s %-17s OK  (142 ms)\n' "eu-1" "SOCKS5" "(127.0.0.1:8090)"`
 Enter
-Type `    printf '✓ %-10s  %-6s %-17s OK\n' "http-eu-1" "HTTP" "(127.0.0.1:8118)"`
+Type `    printf '✓ %-10s  %-6s %-17s OK  (151 ms)\n' "http-eu-1" "HTTP" "(127.0.0.1:8118)"`
 Enter
 Type `    ;;`
 Enter

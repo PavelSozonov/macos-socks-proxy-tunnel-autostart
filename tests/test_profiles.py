@@ -59,8 +59,27 @@ if name == "curl":
     url = args[-1]
     with (home / "probes").open("a") as out:
         print(url, file=out)
-    sys.exit(28 if os.getenv("FAIL_PROBES") == "all" or
-             os.getenv("FAIL_PROBES") == "primary" and "google.com" in url else 0)
+    failed = (
+        os.getenv("FAIL_PROBES") == "all"
+        or os.getenv("FAIL_PROBES") == "primary" and "google.com" in url
+    )
+    if "-w" in args:
+        idx = args.index("-w")
+        fmt = args[idx + 1] if idx + 1 < len(args) else ""
+        if fmt == "%{time_total}":
+            raw_time = (
+                os.getenv("CURL_FALLBACK_TIME_TOTAL")
+                if "cloudflare.com" in url and os.getenv("CURL_FALLBACK_TIME_TOTAL") is not None
+                else os.getenv("CURL_TIME_TOTAL")
+            )
+            if raw_time is None:
+                raw_time = "0.142310" if "--socks5-hostname" in args else "0.151200"
+            if raw_time != "":
+                lc = os.getenv("LC_ALL") or os.getenv("LC_NUMERIC") or os.getenv("LANG") or "C"
+                if not lc.startswith(("C", "POSIX", "en_")):
+                    raw_time = raw_time.replace(".", ",")
+                sys.stdout.write(raw_time)
+    sys.exit(28 if failed else 0)
 
 operation, argument = args[0], args[-1]
 label = argument.rsplit("/", 1)[-1]
@@ -438,8 +457,12 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("LABEL_PREFIX", result.stdout)
         self.assertNotIn("launchd", result.stdout)
         self.assertNotIn("Entering directory", result.stdout)
-        self.assertIn("✓ node-a      SOCKS5 (127.0.0.1:19085) OK", result.stdout)
-        self.assertIn("✓ http-node-a  HTTP   (127.0.0.1:19185) OK", result.stdout)
+        self.assertIn("✓ node-a       SOCKS5 (127.0.0.1:19085) OK  (142 ms)", result.stdout)
+        self.assertIn("✓ http-node-a  HTTP   (127.0.0.1:19185) OK  (151 ms)", result.stdout)
+        check_lines = [line for line in result.stdout.splitlines() if line.startswith("✓ ")]
+        self.assertEqual(len(check_lines), 2)
+        self.assertEqual(check_lines[0].index("SOCKS5"), check_lines[1].index("HTTP"))
+        self.assertEqual(check_lines[0].index("OK"), check_lines[1].index("OK"))
         cfg = self.home / ".config/macos-tunnel/node-a.conf"
         self.assertTrue(cfg.exists())
         self.assertEqual(cfg.stat().st_mode & 0o777, 0o600)
@@ -598,8 +621,8 @@ class Profiles(unittest.TestCase):
             ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
         )
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertIn("✓ first       SOCKS5 (127.0.0.1:19080) OK", check.stdout)
-        self.assertIn("✓ web         HTTP   (127.0.0.1:19180) OK", check.stdout)
+        self.assertIn("✓ first       SOCKS5 (127.0.0.1:19080) OK  (142 ms)", check.stdout)
+        self.assertIn("✓ web         HTTP   (127.0.0.1:19180) OK  (151 ms)", check.stdout)
 
         for target in ("install", "uninstall", "install-tunnel", "uninstall-tunnel", "logs", "restart"):
             with self.subTest(target=target):
@@ -1044,8 +1067,8 @@ class Profiles(unittest.TestCase):
         # Single-profile checks and bulk check produce identical aligned output for <= 10-char names.
         single_tunnel = self.make("check", "tunnel", "eu-1")
         single_bridge = self.make("check", "bridge", "http-eu-1")
-        self.assertEqual(single_tunnel.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK\n")
-        self.assertEqual(single_bridge.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n")
+        self.assertEqual(single_tunnel.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)\n")
+        self.assertEqual(single_bridge.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK  (151 ms)\n")
 
         bulk = subprocess.run(
             ["make", "check"], cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=30
@@ -1054,15 +1077,15 @@ class Profiles(unittest.TestCase):
         self.assertEqual(
             bulk.stdout.splitlines(),
             [
-                "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK",
-                "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK",
+                "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)",
+                "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK  (151 ms)",
             ],
         )
 
         # Direct applied.sh check invocation produces the exact same formatted output.
         for label, expected in (
-            ("macos-tunnel.tunnel.eu-1", "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK\n"),
-            ("macos-tunnel.bridge.http-eu-1", "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n"),
+            ("macos-tunnel.tunnel.eu-1", "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)\n"),
+            ("macos-tunnel.bridge.http-eu-1", "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK  (151 ms)\n"),
         ):
             applied_cmd = self.jobs()[label]["command"]
             direct = subprocess.run(
@@ -1071,16 +1094,26 @@ class Profiles(unittest.TestCase):
             self.assertEqual(direct.returncode, 0, direct.stdout + direct.stderr)
             self.assertEqual(direct.stdout, expected)
 
-        # Even if an older applied.sh snapshot lacks the new check_profile body, make check still
-        # formats both tunnel and bridge with their loopback port.
+        # Even if an older applied.sh snapshot lacks LISTEN_PORT or the new check_profile body,
+        # make check still formats both tunnel (falling back to SOCKS_PORT) and bridge cleanly.
+        tunnel_applied = Path(self.jobs()["macos-tunnel.tunnel.eu-1"]["command"][0])
+        tunnel_applied.write_text(
+            "\n".join(
+                line for line in tunnel_applied.read_text().splitlines() if not line.startswith("LISTEN_PORT=")
+            ).replace("✓ %-*s  %-6s %-17s OK%s", "OLD_SNAPSHOT_FORMAT %s %s %s %s %s")
+            + "\n"
+        )
+        legacy_tunnel = self.make("check", "tunnel", "eu-1")
+        self.assertEqual(legacy_tunnel.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)\n")
+
         bridge_applied = Path(self.jobs()["macos-tunnel.bridge.http-eu-1"]["command"][0])
         bridge_applied.write_text(
             bridge_applied.read_text().replace(
-                "✓ %-*s  %-6s %-17s OK", "OLD_SNAPSHOT_FORMAT %s %s %s %s"
+                "✓ %-*s  %-6s %-17s OK%s", "OLD_SNAPSHOT_FORMAT %s %s %s %s %s"
             )
         )
         legacy_check = self.make("check", "bridge", "http-eu-1")
-        self.assertEqual(legacy_check.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK\n")
+        self.assertEqual(legacy_check.stdout, "✓ http-eu-1   HTTP   (127.0.0.1:8118)  OK  (151 ms)\n")
 
         # Long profile names widen all columns consistently in bulk make check.
         self.tunnel("work-eu-west", 19090)
@@ -1095,10 +1128,10 @@ class Profiles(unittest.TestCase):
         self.assertEqual(
             lines,
             [
-                "✓ eu-1               SOCKS5 (127.0.0.1:8090)  OK",
-                "✓ work-eu-west       SOCKS5 (127.0.0.1:19090) OK",
-                "✓ http-eu-1          HTTP   (127.0.0.1:8118)  OK",
-                "✓ http-work-eu-west  HTTP   (127.0.0.1:19190) OK",
+                "✓ eu-1               SOCKS5 (127.0.0.1:8090)  OK  (142 ms)",
+                "✓ work-eu-west       SOCKS5 (127.0.0.1:19090) OK  (142 ms)",
+                "✓ http-eu-1          HTTP   (127.0.0.1:8118)  OK  (151 ms)",
+                "✓ http-work-eu-west  HTTP   (127.0.0.1:19190) OK  (151 ms)",
             ],
         )
         self.assertEqual({line.index("OK") for line in lines}, {lines[0].index("OK")})
@@ -1127,6 +1160,67 @@ class Profiles(unittest.TestCase):
             self.assertEqual(down.stdout, "")
             self.assertIn(expected_err, down.stderr)
             self.assertNotIn("ssh.example.test", down.stderr)
+
+    def test_check_latency_parsing_locale_safety_fallback_and_width_clamping(self):
+        self.tunnel("eu-1", 8090)
+        self.install("tunnel", "eu-1")
+
+        # Rounding and unit conversion from curl's %{time_total} seconds to integer ms.
+        for raw, expected_suffix in (
+            ("0.142310", "  (142 ms)"),
+            ("0.142500", "  (143 ms)"),
+            ("0.142600", "  (143 ms)"),
+            ("1.005200", "  (1005 ms)"),
+            ("0.000400", "  (0 ms)"),
+            ("2", "  (2000 ms)"),
+        ):
+            with self.subTest(raw=raw):
+                res = self.make("check", "tunnel", "eu-1", CURL_TIME_TOTAL=raw)
+                self.assertEqual(
+                    res.stdout, f"✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK{expected_suffix}\n"
+                )
+
+        # Missing or non-numeric curl timing omits the latency suffix cleanly with no trailing spaces.
+        for bad_raw in ("", "not-a-number", "0,142", "-0.5"):
+            with self.subTest(bad_raw=bad_raw):
+                res = self.make("check", "tunnel", "eu-1", CURL_TIME_TOTAL=bad_raw)
+                self.assertEqual(res.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK\n")
+
+        # Primary probe failure with fallback success reports the fallback probe's latency.
+        fallback = self.make(
+            "check",
+            "tunnel",
+            "eu-1",
+            FAIL_PROBES="primary",
+            CURL_TIME_TOTAL="3.999000",
+            CURL_FALLBACK_TIME_TOTAL="0.215400",
+        )
+        self.assertEqual(fallback.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (215 ms)\n")
+
+        # Non-English decimal-comma locales do not break curl %{time_total} or awk formatting.
+        locale_res = self.make(
+            "check",
+            "tunnel",
+            "eu-1",
+            LC_ALL="de_DE.UTF-8",
+            LC_NUMERIC="de_DE.UTF-8",
+            CURL_TIME_TOTAL="0.142310",
+        )
+        self.assertEqual(locale_res.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)\n")
+
+        # CHECK_NAME_WIDTH is clamped to <= 64 and invalid values fall back to 10.
+        clamped = self.make("check", "tunnel", "eu-1", CHECK_NAME_WIDTH="200")
+        self.assertEqual(clamped.stdout.index("SOCKS5"), 2 + 64 + 2)
+        overflow = self.make("check", "tunnel", "eu-1", CHECK_NAME_WIDTH="9999999999999999999999999")
+        self.assertEqual(overflow.stdout.index("SOCKS5"), 2 + 64 + 2)
+        for bad_width in ("0", "-5", "abc", "010"):
+            with self.subTest(bad_width=bad_width):
+                reset = self.make("check", "tunnel", "eu-1", CHECK_NAME_WIDTH=bad_width)
+                self.assertEqual(reset.stdout, "✓ eu-1        SOCKS5 (127.0.0.1:8090)  OK  (142 ms)\n")
+
+        # Watchdog probes must not pass -w or leak timing output to stdout.
+        wd = self.watchdog("eu-1", 2)
+        self.assertEqual(wd.stdout, "")
 
 
 if __name__ == "__main__":

@@ -3,32 +3,42 @@
 # shellcheck disable=SC2154
 
 probe() {
-    local url="$1" proxy
+    local url="$1"
+    local -a proxy extra=()
     if [[ $kind == tunnel ]]; then
         proxy=(--socks5-hostname "127.0.0.1:$SOCKS_PORT")
     else
         proxy=(--proxy "http://127.0.0.1:$LISTEN_PORT")
     fi
-    curl -q --max-time "$WATCHDOG_TIMEOUT" --noproxy "" "${proxy[@]}" \
-        --fail --silent --output /dev/null -- "$url"
+    if [[ ${2:-} == --timed ]]; then
+        extra=(-w '%{time_total}')
+    fi
+    LC_ALL=C curl -q --max-time "$WATCHDOG_TIMEOUT" --noproxy "" "${proxy[@]}" \
+        --fail --silent --output /dev/null ${extra[@]+"${extra[@]}"} -- "$url"
 }
 
 check_profile() {
     local profile_name="${name:-}" proto="HTTP" width="${CHECK_NAME_WIDTH:-10}"
-    local endpoint="(127.0.0.1:$LISTEN_PORT)"
+    local endpoint="(127.0.0.1:$LISTEN_PORT)" raw_time="" latency_suffix="" ms
     if [[ -z $profile_name ]]; then
         profile_name=$(basename "$instance")
     fi
     [[ $kind == tunnel ]] && proto="SOCKS5"
     if ! [[ $width =~ ^[1-9][0-9]*$ ]]; then
         width=10
+    elif (( ${#width} > 2 || width > 64 )); then
+        width=64
     fi
     if ! owns_port "$(job_pid "$label")" "$LISTEN_PORT"; then
         printf '✗ %-*s  %-6s %-17s FAIL (listener unavailable)\n' "$width" "$profile_name" "$proto" "$endpoint" >&2
         return 1
     fi
-    if probe "$WATCHDOG_URL" || probe "$WATCHDOG_FALLBACK_URL"; then
-        printf '✓ %-*s  %-6s %-17s OK\n' "$width" "$profile_name" "$proto" "$endpoint"
+    if raw_time=$(probe "$WATCHDOG_URL" --timed) || raw_time=$(probe "$WATCHDOG_FALLBACK_URL" --timed); then
+        if [[ $raw_time =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            ms=$(LC_ALL=C awk -v t="$raw_time" 'BEGIN { printf "%.0f", int((t * 1000) + 0.5) }')
+            latency_suffix="  (${ms} ms)"
+        fi
+        printf '✓ %-*s  %-6s %-17s OK%s\n' "$width" "$profile_name" "$proto" "$endpoint" "$latency_suffix"
     else
         printf '✗ %-*s  %-6s %-17s FAIL (both end-to-end checks failed)\n' "$width" "$profile_name" "$proto" "$endpoint" >&2
         return 1

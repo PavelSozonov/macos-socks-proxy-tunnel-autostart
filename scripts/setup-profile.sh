@@ -496,16 +496,24 @@ else
 fi
 
 if (( do_install )); then
+    check_name_width=10
+    if (( ${#name} > check_name_width )); then
+        check_name_width=${#name}
+    fi
     if [[ -n $http_port ]]; then
+        bridge_name="http-$name"
+        if (( ${#bridge_name} > check_name_width )); then
+            check_name_width=${#bridge_name}
+        fi
         bash "$script_dir/check-gost.sh" >/dev/null
     fi
     make --no-print-directory -C "$repo_dir" install-tunnel   TUNNEL="$name" CONFIG="$config_file"
     make --no-print-directory -C "$repo_dir" install-watchdog TUNNEL="$name"
     make --no-print-directory -C "$repo_dir" install-log-cap  TUNNEL="$name"
-    make --no-print-directory -C "$repo_dir" check            TUNNEL="$name"
+    CHECK_NAME_WIDTH="$check_name_width" make --no-print-directory -C "$repo_dir" check TUNNEL="$name"
     if [[ -n $http_port ]]; then
-        make --no-print-directory -C "$repo_dir" install-http-proxy BRIDGE="http-$name" CONFIG="$config_file"
-        make --no-print-directory -C "$repo_dir" install-log-cap    BRIDGE="http-$name"
-        make --no-print-directory -C "$repo_dir" check              BRIDGE="http-$name"
+        make --no-print-directory -C "$repo_dir" install-http-proxy BRIDGE="$bridge_name" CONFIG="$config_file"
+        make --no-print-directory -C "$repo_dir" install-log-cap    BRIDGE="$bridge_name"
+        CHECK_NAME_WIDTH="$check_name_width" make --no-print-directory -C "$repo_dir" check BRIDGE="$bridge_name"
     fi
 fi
