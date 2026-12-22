@@ -499,13 +499,13 @@ if (( do_install )); then
     if [[ -n $http_port ]]; then
         bash "$script_dir/check-gost.sh" >/dev/null
     fi
-    make -C "$repo_dir" install-tunnel   TUNNEL="$name" CONFIG="$config_file"
-    make -C "$repo_dir" install-watchdog TUNNEL="$name"
-    make -C "$repo_dir" install-log-cap  TUNNEL="$name"
-    make -C "$repo_dir" check            TUNNEL="$name"
+    make --no-print-directory -C "$repo_dir" install-tunnel   TUNNEL="$name" CONFIG="$config_file"
+    make --no-print-directory -C "$repo_dir" install-watchdog TUNNEL="$name"
+    make --no-print-directory -C "$repo_dir" install-log-cap  TUNNEL="$name"
+    make --no-print-directory -C "$repo_dir" check            TUNNEL="$name"
     if [[ -n $http_port ]]; then
-        make -C "$repo_dir" install-http-proxy BRIDGE="http-$name" CONFIG="$config_file"
-        make -C "$repo_dir" install-log-cap    BRIDGE="http-$name"
-        make -C "$repo_dir" check              BRIDGE="http-$name"
+        make --no-print-directory -C "$repo_dir" install-http-proxy BRIDGE="http-$name" CONFIG="$config_file"
+        make --no-print-directory -C "$repo_dir" install-log-cap    BRIDGE="http-$name"
+        make --no-print-directory -C "$repo_dir" check              BRIDGE="http-$name"
     fi
 fi

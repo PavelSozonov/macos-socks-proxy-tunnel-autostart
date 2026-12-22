@@ -59,6 +59,31 @@ applied_port() {
     sed -n 's/^LISTEN_PORT=\([0-9][0-9]*\)$/\1/p' "$active"
 }
 
+load_applied_check_settings() {
+    local line key val
+    # Used by check_profile / probe sourced from profile-health.sh.
+    # shellcheck disable=SC2034
+    LISTEN_PORT="" SOCKS_PORT="" WATCHDOG_TIMEOUT="4"
+    # shellcheck disable=SC2034
+    WATCHDOG_URL="http://www.google.com/generate_204"
+    # shellcheck disable=SC2034
+    WATCHDOG_FALLBACK_URL="https://www.cloudflare.com/cdn-cgi/trace"
+    while IFS= read -r line; do
+        [[ $line == '# Shared by '* ]] && break
+        case $line in
+            LISTEN_PORT=*|SOCKS_PORT=*|WATCHDOG_TIMEOUT=*|WATCHDOG_URL=*|WATCHDOG_FALLBACK_URL=*)
+                key=${line%%=*}
+                val=${line#*=}
+                val=$(printf '%s' "$val" | sed 's/\\\([^\\]\)/\1/g')
+                printf -v "$key" '%s' "$val"
+                ;;
+        esac
+    done < "$active"
+    if [[ -z $LISTEN_PORT && $kind == tunnel ]]; then
+        LISTEN_PORT="$SOCKS_PORT"
+    fi
+}
+
 require_applied() { [[ -x $active ]] || fail "Profile $name is not installed."; }
 
 apply_log_cap() {
@@ -215,7 +240,10 @@ case $operation in
     logs) require_applied; exec tail -f "$instance/$label.log" ;;
     check)
         require_applied
-        exec "$active" check
+        load_applied_check_settings
+        # shellcheck source=scripts/profile-health.sh disable=SC1091
+        source "$script_dir/profile-health.sh"
+        check_profile
         ;;
     install-watchdog)
         [[ $kind == tunnel ]] || fail "A watchdog monitors a SOCKS tunnel."

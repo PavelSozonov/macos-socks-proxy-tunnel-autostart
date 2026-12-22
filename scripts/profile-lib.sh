@@ -101,7 +101,7 @@ write_runtime() {
     local variable
     {
         printf '#!/bin/bash\nset -eu\n'
-        for variable in kind label domain instance LISTEN_PORT SSH_USER SSH_SERVER SSH_KEY_FILE SSH_JUMP JUMP_KEY_LINE GOST_BIN SOCKS_PORT GOST_LOG_LEVEL WATCHDOG_INTERVAL WATCHDOG_INTERVAL_BATTERY WATCHDOG_FAILURES WATCHDOG_TIMEOUT WATCHDOG_URL WATCHDOG_FALLBACK_URL LOG_CAP_BYTES LOG_CAP_INTERVAL LOG_CAP_KEEP_LINES; do
+        for variable in kind name label domain instance LISTEN_PORT SSH_USER SSH_SERVER SSH_KEY_FILE SSH_JUMP JUMP_KEY_LINE GOST_BIN SOCKS_PORT GOST_LOG_LEVEL WATCHDOG_INTERVAL WATCHDOG_INTERVAL_BATTERY WATCHDOG_FAILURES WATCHDOG_TIMEOUT WATCHDOG_URL WATCHDOG_FALLBACK_URL LOG_CAP_BYTES LOG_CAP_INTERVAL LOG_CAP_KEEP_LINES; do
             printf '%s=%q\n' "$variable" "${!variable}"
         done
         cat "$script_dir/profile-platform.sh" "$script_dir/profile-health.sh" "$script_dir/profile-runtime.sh"

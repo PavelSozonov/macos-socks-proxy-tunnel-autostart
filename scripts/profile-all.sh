@@ -14,6 +14,19 @@ case $operation in
         ;;
 esac
 
+max_name_width=10
+if [[ $operation == check ]]; then
+    for kind in "${kinds[@]}"; do
+        for applied in "$root/$kind"/*/applied.sh; do
+            [[ -f $applied ]] || continue
+            name=$(basename "$(dirname "$applied")")
+            if (( ${#name} > max_name_width )); then
+                max_name_width=${#name}
+            fi
+        done
+    done
+fi
+
 found=0
 rc=0
 for kind in "${kinds[@]}"; do
@@ -21,8 +34,14 @@ for kind in "${kinds[@]}"; do
         [[ -f $applied ]] || continue
         found=1
         name=$(basename "$(dirname "$applied")")
-        if ! bash "$script_dir/profile.sh" "$operation" "$kind" "$name"; then
-            rc=1
+        if [[ $operation == check ]]; then
+            if ! CHECK_NAME_WIDTH="$max_name_width" bash "$script_dir/profile.sh" "$operation" "$kind" "$name"; then
+                rc=1
+            fi
+        else
+            if ! bash "$script_dir/profile.sh" "$operation" "$kind" "$name"; then
+                rc=1
+            fi
         fi
     done
 done
