@@ -14,12 +14,12 @@ All settings live outside Git in per-profile files under `~/.config/macos-tunnel
 | `SOCKS_PORT` | Local loopback SOCKS5 port (`127.0.0.1`) | `8090` | Tunnel & bridge |
 | `GOST_HTTP_PORT` | Local loopback HTTP proxy port (`127.0.0.1`, must differ from `SOCKS_PORT`) | `8118` *(optional in `make setup`)* | HTTP bridge |
 | `GOST_LOG_LEVEL` | Bridge log verbosity: `warn`, `error`, or `fatal` | `warn` | HTTP bridge |
-| `WATCHDOG_INTERVAL` | Seconds between health checks on AC power | `2` | Watchdog |
+| `WATCHDOG_INTERVAL` | Seconds between health checks on AC power | `3` | Watchdog |
 | `WATCHDOG_INTERVAL_BATTERY` | Seconds between health checks on battery power | `60` | Watchdog |
 | `WATCHDOG_URL` | Primary HTTP(S) URL fetched through SOCKS5 as a health check | `http://www.google.com/generate_204` | Watchdog |
 | `WATCHDOG_FALLBACK_URL` | Secondary URL checked before restarting so a single-target hiccup does not bounce a healthy tunnel | `https://www.cloudflare.com/cdn-cgi/trace` | Watchdog |
-| `WATCHDOG_FAILURES` | Consecutive probe failures before restarting the tunnel | `2` | Watchdog |
-| `WATCHDOG_TIMEOUT` | Per-probe `curl` timeout in seconds | `4` | Watchdog |
+| `WATCHDOG_FAILURES` | Consecutive probe failures before restarting the tunnel | `3` | Watchdog |
+| `WATCHDOG_TIMEOUT` | Per-probe `curl` timeout in seconds | `6` | Watchdog |
 | `LOG_CAP_BYTES` | Maximum log size in bytes before in-place truncation | `104857600` (100 MiB) | Log cap |
 | `LOG_CAP_INTERVAL` | Seconds between log-size checks | `300` | Log cap |
 | `LOG_CAP_KEEP_LINES` | Trailing lines copied to `<log>.prev` right before truncation | `2000` | Log cap |

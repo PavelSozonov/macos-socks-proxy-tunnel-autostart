@@ -9,7 +9,7 @@ Turn `ssh -D` into a self-healing macOS background proxy — SOCKS5 + HTTP, surv
 `ssh -D` is easy; keeping it alive is not. After sleep, Wi-Fi changes, or VPN toggles, the `ssh` process often stays *half-dead* — still running, passing no traffic, never restarted. This repo turns it into a managed background stack:
 
 - **Starts on login, restarts on crash** — native `launchd` agents keep tunnels up with no open terminal window.
-- **Heals half-dead tunnels** — an active watchdog sends real traffic through SOCKS5 and restarts stuck sessions in ~15 s (battery-aware).
+- **Heals half-dead tunnels** — an active watchdog sends real traffic through SOCKS5 and restarts stuck sessions in ~30 s worst-case (~6 s on hard reset, battery-aware).
 - **HTTP bridge included** — a stateless [gost](https://github.com/go-gost/gost) bridge exposes the same tunnel as HTTP (for Docker Desktop and HTTP-only apps).
 - **Multi-node profiles & relays** — run independent tunnels, bridges, and multi-hop `SSH_JUMP` bastions with zero personal data in Git.
 
@@ -56,7 +56,7 @@ make setup
   <img src="docs/assets/architecture-light.svg" alt="Architecture diagram: Apps connect to loopback SOCKS5 (:8090) or gost HTTP bridge (:8118), forwarding over ssh -D to your server and the Internet, supervised by a launchd watchdog and in-place log cap">
 </picture>
 
-Local listeners bind strictly to loopback (`127.0.0.1`). `ssh -D` carries SOCKS5 traffic to your server (directly or via `SSH_JUMP`), while stateless `gost` translates HTTP requests into the same SOCKS5 port. A separate `launchd` watchdog sends real `curl` probes every 2 s when plugged in (60 s on battery), restarts `ssh` after 2 consecutive failures (plus a fallback URL check), and pairs with an in-place log cap (100 MiB) so logs never fill the disk.
+Local listeners bind strictly to loopback (`127.0.0.1`). `ssh -D` carries SOCKS5 traffic to your server (directly or via `SSH_JUMP`), while stateless `gost` translates HTTP requests into the same SOCKS5 port. A separate `launchd` watchdog sends real `curl` probes every 3 s when plugged in (60 s on battery), restarts `ssh` after 3 consecutive failures (plus a fallback URL check), and pairs with an in-place log cap (100 MiB) so logs never fill the disk.
 
 ## Browser & Docker Desktop Setup
 
