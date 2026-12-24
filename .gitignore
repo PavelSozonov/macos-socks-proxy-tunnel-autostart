@@ -4,3 +4,6 @@
 
 # Per-person tunnel credentials, keys and hand-out instructions (never commit)
 /private/
+
+# Local git worktrees
+.worktrees/
