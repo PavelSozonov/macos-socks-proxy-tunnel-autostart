@@ -56,7 +56,7 @@ make setup
   <img src="docs/assets/architecture-light.svg" alt="Architecture diagram: Apps connect to loopback SOCKS5 (:8090) or gost HTTP bridge (:8118), forwarding over ssh -D to your server and the Internet, supervised by a launchd watchdog and in-place log cap">
 </picture>
 
-Local listeners bind strictly to loopback (`127.0.0.1`). `ssh -D` carries SOCKS5 traffic to your server (directly or via `SSH_JUMP`), while stateless `gost` translates HTTP requests into the same SOCKS5 port. A separate `launchd` watchdog sends real `curl` probes every 3 s when plugged in (60 s on battery), restarts `ssh` after 3 consecutive failures (plus a fallback URL check), and pairs with an in-place log cap (100 MiB) so logs never fill the disk.
+Local listeners bind strictly to loopback (`127.0.0.1`). `ssh -D` carries SOCKS5 traffic to your server (directly or via `SSH_JUMP`), while stateless `gost` translates HTTP requests into the same SOCKS5 port. A separate `launchd` watchdog sends real `curl` probes every 3 s when plugged in (60 s on battery), restarts `ssh` after 3 consecutive failures (plus a fallback URL check), guards against flapping restart storms with sustained-health exponential backoff and a rolling restart rate limit, and pairs with an in-place log cap (100 MiB) so logs never fill the disk.
 
 ## Browser & Docker Desktop Setup
 

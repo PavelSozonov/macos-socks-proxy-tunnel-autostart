@@ -278,7 +278,7 @@ if [[ -f $config_file && -r $config_file ]]; then
             SOCKS_PORT) existing_socks_port="$value" ;;
             GOST_HTTP_PORT) existing_http_port="$value" ;;
             GOST_LOG_LEVEL) existing_log_level="$value" ;;
-            WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
+            WATCHDOG_INTERVAL|WATCHDOG_INTERVAL_BATTERY|WATCHDOG_FAILURES|WATCHDOG_TIMEOUT|WATCHDOG_BACKOFF_INITIAL|WATCHDOG_BACKOFF_MAX|WATCHDOG_BACKOFF_RESET|WATCHDOG_RESTART_LIMIT|WATCHDOG_RESTART_WINDOW|WATCHDOG_URL|WATCHDOG_FALLBACK_URL|LOG_CAP_BYTES|LOG_CAP_INTERVAL|LOG_CAP_KEEP_LINES)
                 found_idx=-1
                 for ((i=0; i<${#preserved_keys[@]}; i++)); do
                     if [[ ${preserved_keys[i]} == "$key" ]]; then

@@ -47,6 +47,23 @@ check_profile() {
 
 health_log() { printf '%s %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$label" "$*"; }
 
+prune_restart_times() {
+    local cutoff="$1" kept="" ts
+    local -a items=()
+    restart_count=0
+    oldest_restart=0
+    [[ -n $restart_times ]] || return 0
+    IFS=' ' read -r -a items <<< "$restart_times"
+    for ts in "${items[@]}"; do
+        if (( ts > cutoff )); then
+            kept="${kept:+${kept} }${ts}"
+            restart_count=$((restart_count + 1))
+            if (( oldest_restart == 0 )); then oldest_restart=$ts; fi
+        fi
+    done
+    restart_times=$kept
+}
+
 watchdog_step() {
     local now pid
     now=$(date +%s)
@@ -57,6 +74,7 @@ watchdog_step() {
             state=listener
         fi
         if (( first_failure == 0 )); then first_failure=$now; fi
+        healthy_since=0
         failures=0
         return 0
     fi
@@ -71,6 +89,7 @@ watchdog_step() {
         healthy
         return 0
     fi
+    healthy_since=0
     if (( first_failure == 0 )); then first_failure=$now; fi
     if [[ $state != traffic ]]; then health_log "primary SOCKS health check failed"; fi
     state=traffic
@@ -85,20 +104,38 @@ watchdog_step() {
         return 0
     fi
 
+    now=$(date +%s)
+    if (( restart_limit > 0 )); then
+        prune_restart_times "$((now - restart_window))"
+        if (( restart_count >= restart_limit )); then
+            local window_until=$((oldest_restart + restart_window))
+            if (( window_until > cooldown_until )); then
+                cooldown_until=$window_until
+            fi
+            health_log "restart rate limit reached ($restart_count in ${restart_window}s); pausing restarts for $((cooldown_until - now))s"
+            failures=0
+            return 0
+        fi
+    fi
+
     # A user operation may have replaced this process while curl was waiting.
     # Hold the same lock as the installer while checking again and restarting.
     local result=0
     with_profile_lock "$operation_lock" "$instance/applied.sh" watchdog-restart "$pid" "$SOCKS_PORT" \
         >/dev/null 2>&1 || result=$?
+    now=$(date +%s)
     case $result in
-        0) health_log "both SOCKS checks failed; requested SSH restart" ;;
+        0)
+            health_log "both SOCKS checks failed; requested SSH restart"
+            restart_times="${restart_times:+${restart_times} }${now}"
+            ;;
         3) health_log "both SOCKS checks failed; launchd rejected restart" ;;
         *) return 0 ;;
     esac
-    cooldown_until=$(($(date +%s) + backoff))
-    if (( backoff < 300 )); then
+    cooldown_until=$((now + backoff))
+    if (( backoff < backoff_max )); then
         backoff=$((backoff * 2))
-        if (( backoff > 300 )); then backoff=300; fi
+        if (( backoff > backoff_max )); then backoff=$backoff_max; fi
     fi
     failures=0
 }
@@ -111,20 +148,33 @@ watchdog_restart() {
 }
 
 healthy() {
+    local now
+    now=$(date +%s)
     if (( first_failure > 0 )); then
-        health_log "SOCKS health restored after $(($(date +%s) - first_failure))s"
+        health_log "SOCKS health restored after $((now - first_failure))s"
+    fi
+    if (( healthy_since == 0 )); then
+        healthy_since=$now
+    fi
+    if (( now - healthy_since >= backoff_reset )); then
+        backoff=$backoff_initial
+        cooldown_until=0
     fi
     state=healthy
     first_failure=0
     failures=0
-    cooldown_until=0
     grace_until=0
-    backoff=30
 }
 
 run_watchdog() {
     local cycles="${1:-0}" iteration=0 interval
-    local failures=0 first_failure=0 cooldown_until=0 grace_until=0 backoff=30
+    local backoff_initial="${WATCHDOG_BACKOFF_INITIAL:-30}"
+    local backoff_max="${WATCHDOG_BACKOFF_MAX:-300}"
+    local backoff_reset="${WATCHDOG_BACKOFF_RESET:-300}"
+    local restart_limit="${WATCHDOG_RESTART_LIMIT:-4}"
+    local restart_window="${WATCHDOG_RESTART_WINDOW:-900}"
+    local failures=0 first_failure=0 healthy_since=0 cooldown_until=0 grace_until=0
+    local backoff="$backoff_initial" restart_times="" restart_count=0 oldest_restart=0
     local last_pid="" state=initial operation_lock="${instance%/*/*}/.lock"
     while (( cycles == 0 || iteration < cycles )); do
         watchdog_step
