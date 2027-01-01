@@ -158,6 +158,7 @@ Each watchdog monitors one SOCKS tunnel:
 - If the SOCKS socket is missing, it waits for `launchd` to restart `ssh` instead of colliding with it.
 - If the socket is open but `WATCHDOG_URL` fails `WATCHDOG_FAILURES` times, it probes the independent `WATCHDOG_FALLBACK_URL` before restarting.
 - Once a failure occurs, follow-up probes run at the AC cadence (`WATCHDOG_INTERVAL`) even on battery so recovery is not delayed by a full minute.
-- Consecutive failed restarts back off exponentially (30 s up to 300 s). The log records how long recovery took when traffic resumes.
+- Consecutive restarts back off exponentially (`WATCHDOG_BACKOFF_INITIAL` to `WATCHDOG_BACKOFF_MAX`, default `30 s` up to `300 s`) and only reset after sustained health (`WATCHDOG_BACKOFF_RESET`, default `300 s`), preventing a flapping link from bouncing SSH on every brief recovery.
+- A rolling rate limit (`WATCHDOG_RESTART_LIMIT` restarts per `WATCHDOG_RESTART_WINDOW`, default `4` per `900 s`) caps restart storms during extended upstream instability. All thresholds can be tuned per profile (e.g., higher timeout/backoff on multi-hop `SSH_JUMP` relays). The log records how long recovery took when traffic resumes.
 
 Managed plists live in `~/Library/LaunchAgents/`, and applied runtime scripts and logs live in `~/Library/Application Support/macos-tunnel/`. Both listeners bind strictly to `127.0.0.1`.

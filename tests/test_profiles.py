@@ -17,13 +17,32 @@ import plistlib
 import re
 import shlex
 import sys
+import time
 
 home = Path(os.environ["HOME"])
 state = home / "jobs.json"
 jobs = json.loads(state.read_text()) if state.exists() else {}
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
+if name == "pmset":
+    print("Now drawing from 'Battery Power'" if os.getenv("ON_BATTERY") == "1" else "Now drawing from 'AC Power'")
+    sys.exit(0)
+if name == "date":
+    clock_path = os.getenv("FAKE_CLOCK_FILE")
+    now = int(Path(clock_path).read_text().strip()) if clock_path else int(time.time())
+    fmt = args[0] if args else ""
+    if fmt == "+%s":
+        print(now)
+    elif fmt.startswith("+"):
+        print(time.strftime(fmt[1:], time.localtime(now)))
+    else:
+        print(time.ctime(now))
+    sys.exit(0)
 if name == "sleep":
+    clock_path = os.getenv("FAKE_CLOCK_FILE")
+    if clock_path and args:
+        p = Path(clock_path)
+        p.write_text(str(int(p.read_text().strip()) + int(float(args[0]))))
     sys.exit(0)
 if name == "gost":
     if os.getenv("FAIL_GOST") == "1":
@@ -59,10 +78,19 @@ if name == "curl":
     url = args[-1]
     with (home / "probes").open("a") as out:
         print(url, file=out)
-    failed = (
-        os.getenv("FAIL_PROBES") == "all"
-        or os.getenv("FAIL_PROBES") == "primary" and "google.com" in url
-    )
+    seq_path = os.getenv("PROBE_SEQUENCE_FILE")
+    if seq_path:
+        seq_file = Path(seq_path)
+        lines = [line.strip() for line in seq_file.read_text().splitlines() if line.strip()]
+        decision = lines[0] if lines else "ok"
+        if len(lines) > 1:
+            seq_file.write_text("\n".join(lines[1:]) + "\n")
+        failed = decision != "ok"
+    else:
+        failed = (
+            os.getenv("FAIL_PROBES") == "all"
+            or os.getenv("FAIL_PROBES") == "primary" and "google.com" in url
+        )
     if "-w" in args:
         idx = args.index("-w")
         fmt = args[idx + 1] if idx + 1 < len(args) else ""
@@ -111,6 +139,10 @@ if operation != "bootout":
 state.write_text(json.dumps(jobs))
 with (home / "actions").open("a") as out:
     print(operation, label, file=out)
+if operation == "kickstart" and os.getenv("FAKE_CLOCK_FILE"):
+    ts = int(Path(os.environ["FAKE_CLOCK_FILE"]).read_text().strip())
+    with (home / "kickstart-times").open("a") as out:
+        print(f"{ts} {label}", file=out)
 """
 
 
@@ -124,7 +156,7 @@ class Profiles(unittest.TestCase):
         tool = bin_dir / "platform"
         tool.write_text(f"#!{sys.executable}\n" + PLATFORM)
         tool.chmod(0o755)
-        for name in ("launchctl", "lsof", "gost", "sleep", "curl", "ssh", "ssh-keyscan", "ssh-keygen"):
+        for name in ("launchctl", "lsof", "gost", "sleep", "date", "pmset", "curl", "ssh", "ssh-keyscan", "ssh-keygen"):
             (bin_dir / name).symlink_to(tool)
         self.env = dict(os.environ, HOME=str(self.home), PATH=f"{bin_dir}:{os.environ['PATH']}")
         self.tunnel("first", 19080)
@@ -648,6 +680,11 @@ class Profiles(unittest.TestCase):
             "WATCHDOG_INTERVAL_BATTERY=60",
             "WATCHDOG_FAILURES=3",
             "WATCHDOG_TIMEOUT=6",
+            "WATCHDOG_BACKOFF_INITIAL=30",
+            "WATCHDOG_BACKOFF_MAX=300",
+            "WATCHDOG_BACKOFF_RESET=300",
+            "WATCHDOG_RESTART_LIMIT=4",
+            "WATCHDOG_RESTART_WINDOW=900",
             "WATCHDOG_URL=http://www.google.com/generate_204",
             "WATCHDOG_FALLBACK_URL=https://www.cloudflare.com/cdn-cgi/trace",
         ):
@@ -1221,6 +1258,214 @@ class Profiles(unittest.TestCase):
         # Watchdog probes must not pass -w or leak timing output to stdout.
         wd = self.watchdog("eu-1", 2)
         self.assertEqual(wd.stdout, "")
+
+    def _kickstart_times(self, name):
+        path = self.home / "kickstart-times"
+        if not path.exists():
+            return []
+        label = f"macos-tunnel.tunnel.{name}"
+        return [
+            int(line.split()[0])
+            for line in path.read_text().splitlines()
+            if line.endswith(f" {label}")
+        ]
+
+    def test_watchdog_backoff_and_restart_limit_validation_and_setup_preservation(self):
+        cfg = self.home / "first.conf"
+        with cfg.open("a") as out:
+            print("WATCHDOG_BACKOFF_INITIAL=60", file=out)
+            print("WATCHDOG_BACKOFF_MAX=600", file=out)
+            print("WATCHDOG_BACKOFF_RESET=180", file=out)
+            print("WATCHDOG_RESTART_LIMIT=3", file=out)
+            print("WATCHDOG_RESTART_WINDOW=1200", file=out)
+        self.install("tunnel", "first")
+        applied = Path(self.jobs()["macos-tunnel.tunnel.first"]["command"][0]).read_text().splitlines()
+        for expected in (
+            "WATCHDOG_BACKOFF_INITIAL=60",
+            "WATCHDOG_BACKOFF_MAX=600",
+            "WATCHDOG_BACKOFF_RESET=180",
+            "WATCHDOG_RESTART_LIMIT=3",
+            "WATCHDOG_RESTART_WINDOW=1200",
+        ):
+            self.assertIn(expected, applied)
+
+        # Zero is valid for WATCHDOG_BACKOFF_RESET (immediate reset) and WATCHDOG_RESTART_LIMIT (disabled).
+        self.tunnel("second", 19081)
+        with (self.home / "second.conf").open("a") as out:
+            print("WATCHDOG_BACKOFF_RESET=0", file=out)
+            print("WATCHDOG_RESTART_LIMIT=0", file=out)
+        self.install("tunnel", "second")
+        applied2 = Path(self.jobs()["macos-tunnel.tunnel.second"]["command"][0]).read_text().splitlines()
+        self.assertIn("WATCHDOG_BACKOFF_RESET=0", applied2)
+        self.assertIn("WATCHDOG_RESTART_LIMIT=0", applied2)
+
+        # Invalid settings must be rejected before touching any jobs.
+        bad_cases = (
+            ("WATCHDOG_BACKOFF_INITIAL=0",),
+            ("WATCHDOG_BACKOFF_INITIAL=030",),
+            ("WATCHDOG_BACKOFF_MAX=0",),
+            ("WATCHDOG_BACKOFF_INITIAL=120", "WATCHDOG_BACKOFF_MAX=60"),
+            ("WATCHDOG_BACKOFF_RESET=-1",),
+            ("WATCHDOG_BACKOFF_RESET=010",),
+            ("WATCHDOG_RESTART_LIMIT=-1",),
+            ("WATCHDOG_RESTART_LIMIT=04",),
+            ("WATCHDOG_RESTART_WINDOW=0",),
+            ("WATCHDOG_RESTART_WINDOW=0900",),
+        )
+        for lines in bad_cases:
+            with self.subTest(lines=lines):
+                (self.home / "bad.conf").write_text(
+                    "SSH_USER=tunnel\nSSH_SERVER=ssh.example.test\nSOCKS_PORT=19095\n"
+                    + "\n".join(lines)
+                    + "\n"
+                )
+                self.make("install-tunnel", "tunnel", "bad", with_config=True, success=False)
+                self.assertNotIn("macos-tunnel.tunnel.bad", self.jobs())
+
+        # setup-profile.sh must preserve custom backoff and rate-limit settings on rerun.
+        script = str(ROOT / "scripts/setup-profile.sh")
+        cfg_dir = self.home / ".config/macos-tunnel"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        keep_cfg = cfg_dir / "keep-wd.conf"
+        keep_cfg.write_text(
+            "SSH_USER=tunnel\nSSH_SERVER=ssh.example.test\nSSH_KEY_FILE=~/.ssh/id_ed25519\n"
+            "SOCKS_PORT=19096\n"
+            "WATCHDOG_BACKOFF_INITIAL=60\n"
+            "WATCHDOG_BACKOFF_MAX=600\n"
+            "WATCHDOG_BACKOFF_RESET=300\n"
+            "WATCHDOG_RESTART_LIMIT=3\n"
+            "WATCHDOG_RESTART_WINDOW=900\n"
+        )
+        expected_keep = keep_cfg.read_text()
+        rerun = subprocess.run(
+            [
+                "bash",
+                script,
+                "--non-interactive",
+                "--name",
+                "keep-wd",
+                "--user",
+                "tunnel",
+                "--server",
+                "ssh.example.test",
+                "--socks-port",
+                "19096",
+                "--no-install",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(rerun.returncode, 0, rerun.stdout + rerun.stderr)
+        self.assertEqual(keep_cfg.read_text(), expected_keep)
+
+    def test_watchdog_flapping_keeps_exponential_backoff_and_respects_cooldown(self):
+        with (self.home / "first.conf").open("a") as out:
+            print("WATCHDOG_INTERVAL=10", file=out)
+            print("WATCHDOG_FAILURES=2", file=out)
+            print("WATCHDOG_BACKOFF_INITIAL=30", file=out)
+            print("WATCHDOG_BACKOFF_MAX=120", file=out)
+            print("WATCHDOG_BACKOFF_RESET=300", file=out)
+            print("WATCHDOG_RESTART_LIMIT=0", file=out)
+        self.install("tunnel", "first")
+
+        clock = self.home / "clock"
+        clock.write_text("1000")
+        seq = self.home / "probes.seq"
+        # Cycle 1 (t=1000): fail #1
+        # Cycle 2 (t=1010): fail #2 + fallback fail -> restart #1 (cooldown 30s -> 1040, next backoff 60s)
+        # Cycle 3 (t=1020): single healthy probe (flapping recovery) -> must NOT reset backoff to 30s!
+        # Cycle 4 (t=1030): fail #1
+        # Cycle 5 (t=1040): fail #2 + fallback fail -> restart #2 (cooldown 60s -> 1100, next backoff 120s)
+        # Cycle 6 (t=1050): single healthy probe inside the 60s cooldown -> must NOT clear cooldown_until
+        #                   (clearing cooldown_until in healthy() would trigger an early restart at 1070).
+        # Cycles 7..36: continuous failures -> restart #3 at 1100 (cooldown 120s), #4 at 1220,
+        # #5 at 1340 (confirming WATCHDOG_BACKOFF_MAX=120 cap).
+        seq.write_text(
+            "\n".join(["fail", "fail", "fail", "ok", "fail", "fail", "fail", "ok", "fail"]) + "\n"
+        )
+
+        self.watchdog(
+            "first",
+            36,
+            FAKE_CLOCK_FILE=str(clock),
+            PROBE_SEQUENCE_FILE=str(seq),
+        )
+        times = self._kickstart_times("first")
+        self.assertEqual(times, [1010, 1040, 1100, 1220, 1340])
+
+    def test_watchdog_sustained_health_resets_backoff_and_cooldown(self):
+        with (self.home / "first.conf").open("a") as out:
+            print("WATCHDOG_INTERVAL=10", file=out)
+            print("WATCHDOG_FAILURES=2", file=out)
+            print("WATCHDOG_BACKOFF_INITIAL=30", file=out)
+            print("WATCHDOG_BACKOFF_MAX=120", file=out)
+            print("WATCHDOG_BACKOFF_RESET=60", file=out)
+            print("WATCHDOG_RESTART_LIMIT=0", file=out)
+        self.install("tunnel", "first")
+
+        clock = self.home / "clock"
+        clock.write_text("2000")
+        seq = self.home / "probes.seq"
+        # t=2000 fail, t=2010 fail+fb fail -> restart #1 (cooldown 30 -> 2040, backoff -> 60)
+        # t=2020 fail, t=2030 fail, t=2040 fail+fb fail -> restart #2 (cooldown 60 -> 2100, backoff -> 120)
+        # t=2050..2110: 7 healthy probes (60s continuous health >= WATCHDOG_BACKOFF_RESET=60) -> resets backoff to 30!
+        # t=2120 fail, t=2130 fail+fb fail -> restart #3 (cooldown 30 -> 2160, NOT 120!)
+        # t=2140..2170 continuous fail -> restart #4 at t=2160 (30s after #3, proving backoff reset!)
+        probes = (
+            ["fail", "fail", "fail"]  # t=2000, 2010 (primary+fallback) -> restart #1
+            + ["fail", "fail", "fail", "fail"]  # t=2020, 2030, 2040 (primary+fallback) -> restart #2
+            + ["ok"] * 7  # t=2050..2110 (60s sustained health)
+            + ["fail"]  # t=2120 onward: continuous failures
+        )
+        seq.write_text("\n".join(probes) + "\n")
+
+        self.watchdog(
+            "first",
+            19,
+            FAKE_CLOCK_FILE=str(clock),
+            PROBE_SEQUENCE_FILE=str(seq),
+        )
+        times = self._kickstart_times("first")
+        self.assertEqual(len(times), 4, f"unexpected restart timestamps: {times}")
+        self.assertEqual(times[0], 2010)
+        self.assertEqual(times[1], 2040)
+        self.assertEqual(times[2], 2130)
+        # Restart #4 occurs 30s after #3 (reset to WATCHDOG_BACKOFF_INITIAL=30, not 120s).
+        self.assertEqual(times[3] - times[2], 30)
+
+    def test_watchdog_restart_rate_limit_blocks_storm_and_recovers_after_window(self):
+        with (self.home / "first.conf").open("a") as out:
+            print("WATCHDOG_INTERVAL=10", file=out)
+            print("WATCHDOG_FAILURES=2", file=out)
+            print("WATCHDOG_BACKOFF_INITIAL=10", file=out)
+            print("WATCHDOG_BACKOFF_MAX=20", file=out)
+            print("WATCHDOG_BACKOFF_RESET=300", file=out)
+            print("WATCHDOG_RESTART_LIMIT=3", file=out)
+            print("WATCHDOG_RESTART_WINDOW=200", file=out)
+        self.install("tunnel", "first")
+
+        clock = self.home / "clock"
+        clock.write_text("3000")
+        # 23 cycles = 220 simulated seconds of continuous failure.
+        # Restarts #1 (3010), #2 (3030), #3 (3050) consume the 3-in-200s budget.
+        # At 3070 backoff expires, rate limit blocks restarts until 3010 + 200 = 3210.
+        # At 3210 oldest ages out -> restart #4 succeeds at 3210.
+        res = self.watchdog(
+            "first",
+            23,
+            FAKE_CLOCK_FILE=str(clock),
+            FAIL_PROBES="all",
+        )
+        times = self._kickstart_times("first")
+        self.assertEqual(times, [3010, 3030, 3050, 3210], res.stdout)
+        rate_limit_lines = [
+            line for line in res.stdout.splitlines() if "restart rate limit reached" in line
+        ]
+        self.assertEqual(len(rate_limit_lines), 1, res.stdout)
+        self.assertIn("3 in 200s", rate_limit_lines[0])
 
 
 if __name__ == "__main__":

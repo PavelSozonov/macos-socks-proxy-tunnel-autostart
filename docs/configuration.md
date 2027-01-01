@@ -20,10 +20,17 @@ All settings live outside Git in per-profile files under `~/.config/macos-tunnel
 | `WATCHDOG_FALLBACK_URL` | Secondary URL checked before restarting so a single-target hiccup does not bounce a healthy tunnel | `https://www.cloudflare.com/cdn-cgi/trace` | Watchdog |
 | `WATCHDOG_FAILURES` | Consecutive probe failures before restarting the tunnel | `3` | Watchdog |
 | `WATCHDOG_TIMEOUT` | Per-probe `curl` timeout in seconds | `6` | Watchdog |
+| `WATCHDOG_BACKOFF_INITIAL` | Initial cooldown in seconds after a watchdog-triggered restart (doubles on repeated restarts) | `30` | Watchdog |
+| `WATCHDOG_BACKOFF_MAX` | Maximum exponential backoff cooldown in seconds (must be `>= WATCHDOG_BACKOFF_INITIAL`) | `300` | Watchdog |
+| `WATCHDOG_BACKOFF_RESET` | Continuous healthy seconds required before backoff resets to `WATCHDOG_BACKOFF_INITIAL` (`0` resets on first healthy probe) | `300` | Watchdog |
+| `WATCHDOG_RESTART_LIMIT` | Maximum watchdog-triggered restarts allowed within `WATCHDOG_RESTART_WINDOW` (`0` disables the rolling rate limit) | `4` | Watchdog |
+| `WATCHDOG_RESTART_WINDOW` | Rolling window in seconds used for `WATCHDOG_RESTART_LIMIT` | `900` | Watchdog |
 | `LOG_CAP_BYTES` | Maximum log size in bytes before in-place truncation | `104857600` (100 MiB) | Log cap |
 | `LOG_CAP_INTERVAL` | Seconds between log-size checks | `300` | Log cap |
 | `LOG_CAP_KEEP_LINES` | Trailing lines copied to `<log>.prev` right before truncation | `2000` | Log cap |
 | `LABEL_PREFIX` | Reverse-DNS `launchd` label prefix (`<LABEL_PREFIX>.<kind>.<name>`) | `macos-tunnel` | All jobs |
+
+> **Tip for multi-hop or high-latency links:** On chained `SSH_JUMP` relays or jittery paths where transient packet loss causes probe timeouts, you can raise `WATCHDOG_TIMEOUT` (e.g. `10`), `WATCHDOG_FAILURES` (e.g. `4`), `WATCHDOG_BACKOFF_INITIAL` (e.g. `60`), and `WATCHDOG_BACKOFF_MAX` (e.g. `600`), or tighten `WATCHDOG_RESTART_LIMIT` (e.g. `3`) per profile without affecting faster direct tunnels.
 
 ## Switching an Existing Tunnel to an SSH Relay
 
