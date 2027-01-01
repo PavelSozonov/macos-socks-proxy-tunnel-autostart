@@ -1376,10 +1376,16 @@ class Profiles(unittest.TestCase):
         seq = self.home / "probes.seq"
         # Cycle 1 (t=1000): fail #1
         # Cycle 2 (t=1010): fail #2 + fallback fail -> restart #1 (cooldown 30s -> 1040, next backoff 60s)
-        # Cycle 3 (t=1020): single healthy probe (flapping recovery) -> must NOT clear cooldown or backoff!
-        # Cycles 4..36: continuous failures -> restart #2 at 1040 (cooldown 60s), #3 at 1100 (cooldown 120s),
-        # #4 at 1220 (still capped at 120s), #5 at 1340 (confirming WATCHDOG_BACKOFF_MAX=120 cap).
-        seq.write_text("\n".join(["fail", "fail", "fail", "ok", "fail"]) + "\n")
+        # Cycle 3 (t=1020): single healthy probe (flapping recovery) -> must NOT reset backoff to 30s!
+        # Cycle 4 (t=1030): fail #1
+        # Cycle 5 (t=1040): fail #2 + fallback fail -> restart #2 (cooldown 60s -> 1100, next backoff 120s)
+        # Cycle 6 (t=1050): single healthy probe inside the 60s cooldown -> must NOT clear cooldown_until
+        #                   (clearing cooldown_until in healthy() would trigger an early restart at 1070).
+        # Cycles 7..36: continuous failures -> restart #3 at 1100 (cooldown 120s), #4 at 1220,
+        # #5 at 1340 (confirming WATCHDOG_BACKOFF_MAX=120 cap).
+        seq.write_text(
+            "\n".join(["fail", "fail", "fail", "ok", "fail", "fail", "fail", "ok", "fail"]) + "\n"
+        )
 
         self.watchdog(
             "first",

@@ -54,7 +54,7 @@ prune_restart_times() {
     oldest_restart=0
     [[ -n $restart_times ]] || return 0
     IFS=' ' read -r -a items <<< "$restart_times"
-    for ts in "${items[@]}"; do
+    for ts in ${items[@]+"${items[@]}"}; do
         if (( ts > cutoff )); then
             kept="${kept:+${kept} }${ts}"
             restart_count=$((restart_count + 1))
@@ -127,7 +127,9 @@ watchdog_step() {
     case $result in
         0)
             health_log "both SOCKS checks failed; requested SSH restart"
-            restart_times="${restart_times:+${restart_times} }${now}"
+            if (( restart_limit > 0 )); then
+                restart_times="${restart_times:+${restart_times} }${now}"
+            fi
             ;;
         3) health_log "both SOCKS checks failed; launchd rejected restart" ;;
         *) return 0 ;;
